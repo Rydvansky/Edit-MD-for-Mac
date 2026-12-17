@@ -16,7 +16,7 @@ Current version is stored in `VERSION`.
 
 - Opens `.md`, `.markdown`, `.mdown`, `.mkd`, and `.txt` files.
 - Detects changes made outside the app. If local edits are pending, it shows a comparison and lets you apply the disk version or keep your edits.
-- Reloads the document automatically when the file changes and there are no local edits.
+- ⚠️ Reloads the document automatically when the file changes and there are no local edits.
 
 - Command-T creates an empty tab. Command-N opens an empty window. Command-1 through Command-9 select a tab by position. Opening a group of files defers background editors until selected.
 - Opening another file adds a native macOS tab. Drag the tab out to create a separate window. Opening the same file again selects it.
