@@ -10,6 +10,8 @@ final class NativeDocumentActions {
 
     func handle(_ message: [String: Any]) {
         switch message["type"] as? String {
+        case "copyText":
+            if let text = message["text"] as? String { copyToPasteboard(text) }
         case "copyContent":
             Task {
                 do { if let snapshot = try await store?.captureEditorSnapshot() { copyToPasteboard(snapshot.markdown) } }
@@ -24,7 +26,7 @@ final class NativeDocumentActions {
             }
         case "exportHtml": if let html = message["html"] as? String { exportHTML(html) }
         case "exportPdf": if let html = message["html"] as? String { exportPDF(html, filename: message["filename"] as? String) }
-        case "openFromClipboard": openFromClipboardPath()
+        case "openFromClipboard": Self.openFromClipboardPath(store: store)
         case "browseMarkdown": if let store { WindowManager.shared.openPanel(from: store) }
         case "openExternal":
             if let string = message["url"] as? String, let url = URL(string: string),
@@ -102,7 +104,7 @@ final class NativeDocumentActions {
 
     private var pdfRetained: [(WKWebView, PDFRenderDelegate)] = []
 
-    func openFromClipboardPath() {
+    static func openFromClipboardPath(store: DocumentStore?) {
         guard
             let string = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
             !string.isEmpty

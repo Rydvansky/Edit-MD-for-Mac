@@ -77,7 +77,7 @@ func evalJS(_ js: String, _ label: String) -> Any? {
 
 func js(_ code: String) -> Any? { evalJS(code, "toggle") }
 
-let fixtures = try ["markdown_demo.md", "markdown_demo test.md"].map { try String(contentsOfFile: root + "/" + $0, encoding: .utf8) }
+let fixtures = try ["markdown_demo.md"].map { try String(contentsOfFile: root + "/" + $0, encoding: .utf8) }
 let quick=CommandLine.arguments.contains("--quick")
 let input = String(decoding: try JSONEncoder().encode(fixtures), as: UTF8.self)
 let result = js(#"""

@@ -6,7 +6,11 @@ window.SourceDocument = class {
     const json=node.toJSON();
     const normalize=n=>{
       if(n.attrs) {
+        // ProseMirror may share attrs with the live node. Never delete its
+        // width while computing a content signature for Save or comparison.
+        n.attrs={...n.attrs};
         delete n.attrs.dir;
+        if(n.type==='tableHeader'||n.type==='tableCell')delete n.attrs.colwidth;
         // WebKit returns CSS colors as rgb()/rgba(), while toolbar commands
         // use hex. Compare their CSS meaning, not those equivalent spellings.
         if(n.attrs.color) {
@@ -22,8 +26,8 @@ window.SourceDocument = class {
     this.editor=editor;this.parse=parse;this.html=html;
     this.reset(source);
   }
-  reset(source) {
-    this.source=source;this.doc=this.editor.state.doc;this.cacheDoc=null;
+  reset(source,doc=this.editor.state.doc) {
+    this.source=source;this.doc=doc;this.legacy=DocumentMetadata.legacyMarks(doc);this.cacheDoc=null;
     this.nodes=[];this.doc.forEach(n=>this.nodes.push(n));
     this.keys=this.nodes.map(window.SourceDocument.key);
     this.ranges=new Array(this.nodes.length);
@@ -80,7 +84,13 @@ window.SourceDocument = class {
     if(oldNodes.length!==newNodes.length)return null;
     const edits=[];
     function shape(a,b) {
-      if(a.type!==b.type||JSON.stringify(a.attrs)!==JSON.stringify(b.attrs)||!a.sameMarkup(b)||a.childCount!==b.childCount)return false;
+      if(a.type!==b.type||a.childCount!==b.childCount)return false;
+      if(!a.sameMarkup(b)) {
+        // A cell may have been resized since the source was read. Compare
+        // all other markup before attempting a validated text-only patch.
+        if(!['tableCell','tableHeader'].includes(a.type.name)||
+           !a.hasMarkup(b.type,{...b.attrs,colwidth:a.attrs.colwidth},b.marks))return false;
+      }
       if(a.isText){if(a.text!==b.text)edits.push([a.text,b.text]);return true}
       for(let i=0;i<a.childCount;i++)if(!shape(a.child(i),b.child(i)))return false;
       return true;
@@ -163,11 +173,15 @@ window.SourceDocument = class {
     if(this.same(candidate,nodes))return candidate;
     throw new Error('The '+nodes.map(n=>n.type.name).join(', ')+' block could not be converted safely. Your edits remain in the editor and the file has not been overwritten.');
   }
-  serialize() {
-    const current=this.editor.state.doc;
+  serialize(current=this.editor.state.doc) {
     if(current===this.cacheDoc)return this.cache;
     const nodes=[];current.forEach(n=>nodes.push(n));
     const keys=nodes.map(window.SourceDocument.key);
+    // Presentation-only changes cannot require a source range, even for
+    // opaque blocks that cannot be parsed separately from their context.
+    if(keys.length===this.keys.length&&keys.every((key,i)=>key===this.keys[i])) {
+      this.cacheDoc=current;this.cache=this.source;return this.source;
+    }
     // Immutable ProseMirror identities distinguish repeated identical blocks.
     // A semantic-only diff could otherwise delete the wrong source spelling.
     const identities=new Map(this.nodes.map((n,i)=>[n,i])),used=new Set();

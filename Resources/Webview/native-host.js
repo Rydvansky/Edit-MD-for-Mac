@@ -21,8 +21,10 @@
     const editorMarkdown=window.__mdEditorBridge.getMarkdown();
     const markdown=isClean()?originalMarkdown:editorMarkdown;
     if(markdown!==lastMarkdown||revision>lastSentRevision)post({type:"edit",markdown});
-    snapshots.set(revision,{markdown,state:activeState()});
-    if(snapshots.size>64)snapshots.delete(snapshots.keys().next().value);
+    // Only the active write and a pending snapshot need signatures. Avoid
+    // retaining dozens of complete Markdown strings and JSON trees per tab.
+    snapshots.set(revision,{state:activeState()});
+    if(snapshots.size>2)snapshots.delete(snapshots.keys().next().value);
     return markdown;
   }
   const legacy = message => window.dispatchEvent(new MessageEvent("message", { data: message }));
@@ -76,6 +78,22 @@
           rememberClean();
           comparison=new window.ExternalComparison(post,()=>revision);
           break;
+        case "sleep":
+          return {protocolVersion:version,channelID,requestID:command.requestID,documentID,revision,
+            data:JSON.stringify(window.__mdEditorBridge.sleepState())};
+        case "wake":
+          withoutEdits(()=>window.__mdEditorBridge.wakeState(JSON.parse(command.data)));
+          rememberClean();break;
+        case "draft":
+          window.__mdEditorBridge.restoreDraft(JSON.parse(command.data));break;
+        case "menu": window.__mdEditorBridge.menuAction(command.action);break;
+        case "widths": window.__mdEditorBridge.rememberWidths(command.enabled);break;
+        case "export":
+          return {protocolVersion:version,channelID,requestID:command.requestID,documentID,revision,
+            markdown:window.__mdEditorBridge.cleanMarkdown(command.bold)};
+        case "recovery":
+          return {protocolVersion:version,channelID,requestID:command.requestID,documentID,revision,
+            data:JSON.stringify(window.__mdEditorBridge.recovery())};
         case "snapshot": {
           const wasInert=document.body.inert;
           if (command.lock) document.body.inert = true;
@@ -103,7 +121,7 @@
           withoutEdits(()=>window.__mdEditorBridge.replaceNativeContent(command.markdown));
           revision++;lastSentRevision=revision;originalMarkdown=command.markdown;lastMarkdown=command.markdown;
           hasLocalEdits=false;baselineStates.clear();rememberClean();
-          snapshots.set(revision,{markdown:command.markdown,state:activeState()});
+          snapshots.clear();
           return {protocolVersion:version,channelID,requestID:command.requestID,documentID,revision,markdown:command.markdown};
         }
         case "unlock": document.body.inert = false; break;

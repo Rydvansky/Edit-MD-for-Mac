@@ -24,11 +24,9 @@ struct EditMDForMacApp: App {
 struct DocumentWindowView: View {
     @StateObject private var store: DocumentStore
     @AppStorage("appearanceMode") private var appearanceModeRaw = AppearanceMode.system.rawValue
-    private let initialURL: URL?
 
-    init(initialURL: URL? = nil) {
-        _store = StateObject(wrappedValue: DocumentStore())
-        self.initialURL = initialURL
+    init(store: DocumentStore? = nil) {
+        _store = StateObject(wrappedValue: store ?? DocumentStore())
     }
 
     private var appearanceMode: AppearanceMode {
@@ -50,58 +48,47 @@ struct DocumentWindowView: View {
             .background(WindowRegistrationView(store: store))
             .preferredColorScheme(appearanceMode.colorScheme)
             .frame(minWidth: 940, minHeight: 620)
-            .task {
-                guard let initialURL else { return }
-                await store.open(initialURL)
-            }
     }
 }
 
+@MainActor
 struct DocumentCommands: Commands {
-    @FocusedValue(\.documentStore) private var store
     @FocusedValue(\.markdownHelpVisible) private var markdownHelpVisible
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Storage & Recovery…") { Recovery.showStorage() }
+        }
         CommandGroup(replacing: .newItem) {
-            Button("Open...") {
-                if let store {
-                    store.openPanel()
-                } else {
-                    WindowManager.shared.openPanel()
-                }
+            Button("New Tab") { WindowManager.shared.newDocument(tab:true) }
+                .keyboardShortcut("t", modifiers:.command)
+            Button("New Window") { WindowManager.shared.newDocument(tab:false) }
+                .keyboardShortcut("n", modifiers:.command)
+            Button("Open…") { WindowManager.shared.openPanel() }
+                .keyboardShortcut("o", modifiers: .command)
+            Button("Open from Clipboard") {
+                NativeDocumentActions.openFromClipboardPath(store: WindowManager.shared.activeStore)
             }
-            .keyboardShortcut("o", modifiers: .command)
+            ActiveDocumentMenu(section: .file)
+        }
 
-            Button("Save") {
-                store?.save()
-            }
-            .keyboardShortcut("s", modifiers: .command)
-            .disabled(store?.canSave != true)
-
-            Button("Save As…") {
-                store?.saveAs()
-            }
-            .keyboardShortcut("s", modifiers: [.command, .shift])
-            .disabled(store?.canSave != true)
-
-            Divider()
-
-            Button("Increase Font Size") {
-                store?.adjustFont(by: 1)
-            }
-            .keyboardShortcut("+", modifiers: .command)
-            .disabled(store == nil)
-
-            Button("Decrease Font Size") {
-                store?.adjustFont(by: -1)
-            }
-            .keyboardShortcut("-", modifiers: .command)
-            .disabled(store == nil)
+        CommandGroup(after: .pasteboard) {
+            ActiveDocumentMenu(section: .edit)
         }
 
         CommandGroup(after: .toolbar) {
+            ActiveDocumentMenu(section: .view)
             Menu("Appearance") {
                 AppearanceModeMenuItems()
+            }
+        }
+
+        CommandGroup(after: .windowArrangement) {
+            Menu("Select Tab") {
+                ForEach(1...9, id: \.self) { number in
+                    Button("Tab \(number)") { WindowManager.shared.selectTab(number) }
+                        .keyboardShortcut(KeyEquivalent(Character(String(number))), modifiers:.command)
+                }
             }
         }
 
@@ -110,6 +97,80 @@ struct DocumentCommands: Commands {
                 markdownHelpVisible?.wrappedValue = true
             }
             .keyboardShortcut("/", modifiers: .command)
+        }
+    }
+}
+
+// Commands can be built before the window registers. Observe both the
+// selected tab and its asynchronous load, including AppKit-hosted windows.
+private struct ActiveDocumentMenu: View {
+    enum Section { case file, edit, view }
+    let section: Section
+    @ObservedObject private var windows = WindowManager.shared
+    var body: some View {
+        if let store = windows.activeStore {
+            DocumentMenuItems(store: store, section: section)
+        }
+    }
+}
+
+private struct DocumentMenuItems: View {
+    @ObservedObject var store: DocumentStore
+    let section: ActiveDocumentMenu.Section
+    var body: some View {
+        switch section {
+        case .file:
+            Button("Save") {
+                store.save()
+            }
+            .keyboardShortcut("s", modifiers: .command)
+            .disabled(!store.canSave)
+
+            Button("Save As…") {
+                store.saveAs()
+            }
+            .keyboardShortcut("s", modifiers: [.command, .shift])
+            .disabled(!store.canSave)
+
+            Divider()
+
+            Button("Duplicate") { store.menuAction("duplicate") }
+                .disabled(store.fileURL == nil)
+            Button("Show in Finder") { store.menuAction("openInFinder") }
+                .disabled(store.fileURL == nil)
+            Menu("Export") {
+                Button("Clean Markdown…") { store.exportCleanMarkdown() }
+                Button("HTML…") { store.menuAction("exportHtml") }
+                Button("PDF…") { store.menuAction("exportPdf") }
+            }
+            .disabled(store.isEmptyState)
+            Toggle("Remember Column Widths in Document", isOn:Binding(
+                get:{ store.remembersWidths }, set:{ _ in store.toggleWidths() }))
+                .disabled(store.isEmptyState)
+            Divider()
+            Button("Increase Font Size") {
+                store.adjustFont(by: 1)
+            }
+            .keyboardShortcut("+", modifiers: .command)
+            .disabled(store.isEmptyState)
+
+            Button("Decrease Font Size") {
+                store.adjustFont(by: -1)
+            }
+            .keyboardShortcut("-", modifiers: .command)
+            .disabled(store.isEmptyState)
+        case .edit:
+            Button("Copy Page Content") { store.menuAction("copyContent") }
+                .disabled(store.isEmptyState)
+            Button("Copy File Path") { store.menuAction("copyFilePath") }
+                .disabled(store.fileURL == nil)
+            Divider()
+            Button("Find in Page…") { store.menuAction("find") }
+                .keyboardShortcut("f", modifiers: .command)
+                .disabled(store.isEmptyState)
+        case .view:
+            Toggle("Read Only", isOn: Binding(get: { store.readOnly }, set: { _ in store.menuAction("readOnly") }))
+                .disabled(store.isEmptyState || store.isLoading)
         }
     }
 }
@@ -172,6 +233,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WindowManager.shared.open(urls: urls, useActiveEmptyWindow: true)
     }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        WindowManager.shared.startMemoryManagement()
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         WindowManager.shared.open(urls: urls, useActiveEmptyWindow: true)
     }
@@ -187,13 +252,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        WindowManager.shared.cleanSessions()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
 }
 
 @MainActor
-final class WindowManager: NSObject, NSWindowDelegate {
+final class WindowManager: NSObject, NSWindowDelegate, ObservableObject {
     static let shared = WindowManager()
 
     private struct WeakWindow {
@@ -209,9 +278,71 @@ final class WindowManager: NSObject, NSWindowDelegate {
     private var registeredWindowIDs = Set<ObjectIdentifier>()
     private var windowsByID: [ObjectIdentifier: WeakWindow] = [:]
     private var storesByID: [ObjectIdentifier: WeakStore] = [:]
-    private weak var activeStore: DocumentStore?
-    private var pendingOpenURLs: [URL] = []
+    @Published private(set) var activeStore: DocumentStore?
+    // Reserve the URL synchronously. Finder can deliver another open before
+    // the first asynchronous disk read or SwiftUI registration completes.
+    private var opening: [ObjectIdentifier: URL] = [:]
     private var pendingCloseIDs = Set<ObjectIdentifier>()
+
+    private var lastActive = [ObjectIdentifier:Date]()
+    private var sleepTimer: Timer?
+    private var pressure: DispatchSourceMemoryPressure?
+
+    func startMemoryManagement() {
+        TabCache.cleanStale()
+        sleepTimer = Timer.scheduledTimer(withTimeInterval:15,repeats:true) { [weak self] _ in
+            Task { @MainActor in await self?.sleepBackgroundTabs() }
+        }
+        let source = DispatchSource.makeMemoryPressureSource(eventMask:[.warning,.critical],queue:.main)
+        source.setEventHandler { [weak self] in
+            Task { @MainActor in await self?.sleepBackgroundTabs(pressure:true) }
+        }
+        source.resume()
+        pressure = source
+    }
+
+    func sleepBackgroundTabs(pressure: Bool = false) async {
+        for (id,entry) in storesByID {
+            guard let store = entry.value, let window = windowsByID[id]?.value,
+                  pressure || Date().timeIntervalSince(lastActive[id] ?? .distantPast) >= 60 else { continue }
+            await store.sleepIfHidden { [weak self] in
+                guard let self, registeredWindowIDs.contains(id), !pendingCloseIDs.contains(id),
+                      let group = window.tabGroup, let selected = group.selectedWindow,
+                      selected !== window else { return false }
+                if pressure { return true }
+                // One warm background tab per window keeps quick switches fast.
+                let standby = group.windows.filter { $0 !== selected }.max {
+                    (self.lastActive[ObjectIdentifier($0)] ?? .distantPast) < (self.lastActive[ObjectIdentifier($1)] ?? .distantPast)
+                }
+                return standby !== window
+            }
+        }
+    }
+
+    #if ARCHITECTURE_SMOKE
+    func storeForTest(_ window: NSWindow) -> DocumentStore? { storesByID[ObjectIdentifier(window)]?.value }
+    #endif
+
+    func cleanSessions() {
+        for entry in storesByID.values {
+            if let store = entry.value { TabCache.clear(store.documentID) }
+        }
+    }
+
+    func selectTab(_ number: Int) {
+        guard let group = NSApp.keyWindow?.tabGroup, group.windows.indices.contains(number-1) else { return }
+        let window = group.windows[number-1]
+        group.selectedWindow = window
+        window.makeKeyAndOrderFront(nil)
+        storesByID[ObjectIdentifier(window)]?.value?.wake()
+    }
+
+    func newDocument(tab: Bool, record: [String:Any]? = nil, json: String = "") {
+        let store = DocumentStore()
+        if let record { store.loadDraft(record,json:json) } else { store.startUntitled() }
+        let anchor = tab ? storesByID.first(where: { $0.value.value === activeStore }).flatMap { windowsByID[$0.key]?.value } : nil
+        _ = openNewWindow(url:URL(fileURLWithPath:store.currentFileName),store:store,anchor:anchor)
+    }
 
     func register(window: NSWindow, store: DocumentStore) {
         let id = ObjectIdentifier(window)
@@ -220,7 +351,14 @@ final class WindowManager: NSObject, NSWindowDelegate {
 
         if !registeredWindowIDs.contains(id) {
             registeredWindowIDs.insert(id)
+            lastActive[id] = Date()
+            window.tabbingIdentifier = "EditMD.Document"
+            window.tabbingMode = .preferred
             window.delegate = self
+            NotificationCenter.default.addObserver(self,selector:#selector(windowResignedKey(_:)),
+                                                   name:NSWindow.didResignKeyNotification,object:window)
+            NotificationCenter.default.addObserver(self,selector:#selector(windowVisibilityChanged(_:)),
+                                                   name:NSWindow.didChangeOcclusionStateNotification,object:window)
             NotificationCenter.default.addObserver(
                 self,
                 selector: #selector(windowBecameKey(_:)),
@@ -229,14 +367,8 @@ final class WindowManager: NSObject, NSWindowDelegate {
             )
         }
 
-        if window.isKeyWindow || activeStore == nil {
+        if activeStore !== store && (window.isKeyWindow || activeStore == nil) {
             activeStore = store
-        }
-
-        if store.isEmptyState, !store.isLoading, !pendingOpenURLs.isEmpty {
-            let urls = pendingOpenURLs
-            pendingOpenURLs.removeAll()
-            open(urls: urls, useActiveEmptyWindow: true, preferredStore: store)
         }
 
         closeExtraEmptyWindowsSoon()
@@ -264,34 +396,55 @@ final class WindowManager: NSObject, NSWindowDelegate {
             return
         }
 
-        var remaining = markdownURLs
-        if useActiveEmptyWindow, preferredStore == nil, activeStore == nil {
-            pendingOpenURLs.append(contentsOf: markdownURLs)
-            return
-        }
-
-        if
-            useActiveEmptyWindow,
-            let first = remaining.first,
-            let store = preferredStore ?? activeStore,
-            store.isEmptyState,
-            !store.isLoading
-        {
-            remaining.removeFirst()
-            Task { @MainActor in
-                await store.open(first)
+        let target = preferredStore ?? activeStore
+        var anchor = storesByID.first(where: { $0.value.value === target }).flatMap { windowsByID[$0.key]?.value }
+        for url in markdownURLs {
+            if let existing = windowForFile(url) {
+                if existing.isMiniaturized { existing.deminiaturize(nil) }
+                existing.tabGroup?.selectedWindow = existing
+                existing.makeKeyAndOrderFront(nil)
+                storesByID[ObjectIdentifier(existing)]?.value?.wake()
+                NSApp.activate(ignoringOtherApps: true)
+                anchor = existing
+                continue
             }
+            let store: DocumentStore
+            let window: NSWindow
+            if useActiveEmptyWindow, let target, target.isEmptyState, let current = anchor,
+               storesByID[ObjectIdentifier(current)]?.value === target, opening[ObjectIdentifier(current)] == nil {
+                store = target
+                window = current
+            } else {
+                store = DocumentStore()
+                store.deferFirstPage()
+                window = openNewWindow(url: url, store: store, anchor: anchor)
+            }
+            let id = ObjectIdentifier(window)
+            opening[id] = url
+            Task { @MainActor in
+                defer { opening[id] = nil }
+                guard registeredWindowIDs.contains(id) else { return }
+                await store.open(url)
+                if window.tabGroup?.selectedWindow == nil || window.tabGroup?.selectedWindow === window || store.error != nil {
+                    store.wake()
+                }
+            }
+            anchor = window
         }
-
-        for url in remaining {
-            openNewWindow(url: url)
-        }
-
         closeExtraEmptyWindowsSoon()
     }
 
-    func openNewWindow(url: URL) {
-        let view = DocumentWindowView(initialURL: url)
+    func windowForFile(_ url: URL) -> NSWindow? {
+        for (id, entry) in storesByID {
+            guard let file = opening[id] ?? entry.value?.fileURL,
+                  DocumentStore.sameFile(file, url), let window = windowsByID[id]?.value else { continue }
+            return window
+        }
+        return nil
+    }
+
+    private func openNewWindow(url: URL, store: DocumentStore, anchor: NSWindow?) -> NSWindow {
+        let view = DocumentWindowView(store: store)
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -303,7 +456,15 @@ final class WindowManager: NSObject, NSWindowDelegate {
         window.center()
         window.contentView = NSHostingView(rootView: view)
         retainedDocumentWindows[ObjectIdentifier(window)] = window
+        register(window: window, store: store)
+        if anchor == nil { window.tabbingMode = .disallowed }
+        if let anchor {
+            if anchor.isMiniaturized { anchor.deminiaturize(nil) }
+            anchor.addTabbedWindow(window, ordered: .above)
+        }
         window.makeKeyAndOrderFront(nil)
+        window.tabbingMode = .preferred
+        return window
     }
 
     func closeExtraEmptyWindowsSoon() {
@@ -317,12 +478,15 @@ final class WindowManager: NSObject, NSWindowDelegate {
         guard let window = notification.object as? NSWindow else { return }
         let id = ObjectIdentifier(window)
         let closingStore = storesByID[id]?.value
+        lastActive[id] = nil
+        closingStore?.detachSession()
 
         if let retainedWindow = retainedDocumentWindows.removeValue(forKey: id) {
             closingDocumentWindows[id] = retainedWindow
             releaseClosedWindowLater(id)
         }
 
+        opening[id] = nil
         registeredWindowIDs.remove(id)
         windowsByID[id] = nil
         storesByID[id] = nil
@@ -331,7 +495,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
             activeStore = storesByID.values.compactMap(\.value).first
         }
 
-        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: window)
+        NotificationCenter.default.removeObserver(self, name: nil, object: window)
         cleanupReleasedWindows()
     }
 
@@ -359,6 +523,18 @@ final class WindowManager: NSObject, NSWindowDelegate {
         return true
     }
 
+    @objc private func windowResignedKey(_ notification: Notification) {
+        // Count inactivity from leaving a tab, even after a long editing session.
+        if let window = notification.object as? NSWindow { lastActive[ObjectIdentifier(window)] = Date() }
+    }
+
+    // A tab may be detached into a visible window without becoming key.
+    @objc private func windowVisibilityChanged(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window.occlusionState.contains(.visible),
+              window.tabGroup?.selectedWindow == nil || window.tabGroup?.selectedWindow === window else { return }
+        storesByID[ObjectIdentifier(window)]?.value?.wake()
+    }
+
     @objc private func windowBecameKey(_ notification: Notification) {
         guard
             let window = notification.object as? NSWindow,
@@ -366,6 +542,8 @@ final class WindowManager: NSObject, NSWindowDelegate {
         else { return }
 
         activeStore = store
+        lastActive[ObjectIdentifier(window)] = Date()
+        store.wake()
     }
 
     private func closeExtraEmptyWindows() {
@@ -381,7 +559,7 @@ final class WindowManager: NSObject, NSWindowDelegate {
         let emptyWindows = storesByID.compactMap { id, weakStore -> NSWindow? in
             guard
                 let store = weakStore.value,
-                store.isEmptyState,
+                store.isEmptyState, opening[id] == nil, store.error == nil,
                 !store.isLoading,
                 let window = windowsByID[id]?.value
             else { return nil }

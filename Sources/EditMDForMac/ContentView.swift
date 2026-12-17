@@ -16,7 +16,11 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            WebEditorPane(bridge: webBridge, store: store)
+            if store.sleeping || store.deferred {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                WebEditorPane(bridge: webBridge, store: store)
+            }
 
             Divider()
             StatusBar()
@@ -155,7 +159,7 @@ private struct StatusBar: View {
 
     private var pathText: String {
         if let path = store.fileURL?.path { return path }
-        if store.displayNameOverride != nil { return "markdown_demo.md (bundled demo)" }
+        if let name = store.displayNameOverride { return name == "markdown_demo.md" ? name + " (bundled demo)" : name }
         return "No file open"
     }
 

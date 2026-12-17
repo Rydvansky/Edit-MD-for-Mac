@@ -18,15 +18,25 @@ Current version is stored in `VERSION`.
 - Detects changes made outside the app. If local edits are pending, it shows a comparison and lets you apply the disk version or keep your edits.
 - Reloads the document automatically when the file changes and there are no local edits.
 
+- Command-T creates an empty tab. Command-N opens an empty window. Command-1 through Command-9 select a tab by position. Opening a group of files defers background editors until selected.
+- Opening another file adds a native macOS tab. Drag the tab out to create a separate window. Opening the same file again selects it.
+
+### Recovery
+
+Choose **Edit MD for Mac → Storage & Recovery…**. Open Draft restores a checkpoint in a separate, unsaved document. Export Text extracts the readable text. Preview checkpoints include the editor model and source. Code checkpoints contain the current source text. Checkpoints may contain sensitive document content. Delete obsolete copies in Finder after checking your work.
+
+After about a minute, older background tabs can release their WebKit pages. Each window keeps its active tab and a recent tab warm unless macOS signals memory pressure. Undo history and layout are temporarily written to the session cache. Unsaved changes also require a recovery checkpoint before release. Tabs stay awake if the state cannot be restored safely. The Storage & Recovery panel lists both locations.
+
 ### Editor
 
+- Use Command-C for plain text in Preview and Command-Shift-C for Markdown. Double-click a table divider to fit a column. Manual widths are temporary by default. Enable **File → Remember Column Widths in Document** in Preview to persist them.
 - Includes a Markdown guide and a demo document.
 - Offers two document modes: Code and Preview.
 - Format headings, text, links, lists, and tasks through the interface or with Markdown syntax.
 - Create quotes, callouts, collapsible sections, and tables through the interface or with Markdown syntax. Add table rows and columns, and resize columns.
 - Supports images, code blocks, Mermaid diagrams, Kanban boards, table boards, and whiteboards.
-- Find text, navigate with the outline, and inspect the document structure map.
-- Open a document in read-only mode.
+- Use Edit → Find in Page (⌘F), navigate with Page Content (⌘⇧O), and inspect the document structure map.
+- Use View → Read Only to lock Preview and Code. Copy Page Content and Copy File Path are in Edit. Open from Clipboard, Duplicate, Show in Finder and Export are in File.
 
 ### Display and export
 
@@ -34,6 +44,7 @@ Current version is stored in `VERSION`.
 - Change the font, text size, and page width.
 - Set line wrapping in Code, use dark themes for code blocks and diagrams, collapse long code snippets, and enable smart typography.
 - Export a document to HTML or PDF.
+- The built-in palette, highlights, underline and optional widths use a trailing `edit-md:v1` comment. Use **File → Export → Clean Markdown…** to write a separate copy without this record. Choose whether to convert styled text to bold. Existing author HTML, comments and board markers stay in the document.
 
 ## Download And Install
 

@@ -171196,8 +171196,7 @@ body {
     max-width: 40vw;
   }
 
-  /* Hide the dedicated refresh button \u2014 the same action is in the
-     three-dots menu (actions-panel-dots). */
+  /* Keep the refresh control out of the compact toolbar. */
   #toolbar #refresh-btn { display: none; }
 }
 
@@ -173832,12 +173831,13 @@ html.source-full-width #source-view {
    shares the editor's background and only marks itself with a subtle right
    separator. Document content shifts right when the outline is shown so
    nothing is obscured. */
+:root { --page-content-width: 216px; }
 .outline-panel {
   position: fixed;
   top: 48px;
   left: 0;
   bottom: 0;
-  width: 240px;
+  width: var(--page-content-width);
   background: var(--bg);
   z-index: 50;
   display: flex;
@@ -173850,7 +173850,7 @@ html.source-full-width #source-view {
    gutter is real space, not an overlay. Toolbar stays full-width above. */
 html.outline-visible #editor,
 html.outline-visible #source-view {
-  padding-left: 240px;
+  padding-left: var(--page-content-width);
 }
 
 .outline-panel-list {
@@ -173858,37 +173858,23 @@ html.outline-visible #source-view {
   flex: 1;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 20px 14px 24px 14px;
+  padding: 20px 0 24px 10px;
   scrollbar-width: thin;
   scrollbar-color: rgba(0,0,0,0.18) transparent;
 }
 
-/* Single continuous vertical rail down the left side of the list.
-   JS sizes its height to end at the last heading row. */
-.outline-rail {
-  position: absolute;
-  left: 18px;
-  top: 18px;
-  width: 1.5px;
-  height: 0;
-  background: var(--border);
-  border-radius: 2px;
-  pointer-events: none;
+/* The active heading is indicated by its text color. Keep the 4px gap
+   independent of the normal editor gutter, including centered pages. */
+@media screen and (min-width: 721px) {
+  html.outline-visible:not(.source-mode-active) #editor > .ProseMirror { padding-left: 4px; }
+  html.outline-visible #editor.width-normal {
+    max-width: calc(var(--editor-normal-width, 800px) + var(--page-content-width));
+  }
+  html.outline-visible:has(#editor.width-normal):not(.native-comparing) .outline-panel {
+    left: max(0px, (100% - var(--editor-normal-width, 800px) - var(--page-content-width)) / 2);
+  }
+  html.native-comparing.outline-visible #editor { margin-left: 0; }
 }
-
-/* Accent segment that overlays the rail at the active heading row.
-   JS sets \`top\` and \`height\`. */
-.outline-active-marker {
-  position: absolute;
-  left: 17px;
-  width: 3px;
-  background: var(--link);
-  border-radius: 2px;
-  pointer-events: none;
-  opacity: 0;
-  transition: top 0.15s ease, height 0.15s ease, opacity 0.12s ease;
-}
-.outline-active-marker.visible { opacity: 1; }
 .theme-dark .outline-panel-list {
   scrollbar-color: rgba(255,255,255,0.18) transparent;
 }
@@ -173905,7 +173891,7 @@ html.outline-visible #source-view {
   display: flex;
   align-items: flex-start;
   gap: 4px;
-  padding: 4px 6px 4px 16px;
+  padding: 4px 0 4px 4px;
   cursor: pointer;
   color: var(--text-secondary);
   font-size: 12.5px;
@@ -173918,8 +173904,8 @@ html.outline-visible #source-view {
   color: var(--text-primary);
 }
 .outline-row-l1 { color: var(--text-primary); font-weight: 500; }
-.outline-row-l2 { padding-left: 32px; }
-.outline-row-l3 { padding-left: 48px; font-size: 12px; }
+.outline-row-l2 { padding-left: 20px; }
+.outline-row-l3 { padding-left: 36px; font-size: 12px; }
 .outline-row.active,
 .outline-row.active.outline-row-l1 {
   color: var(--link);
@@ -174002,7 +173988,7 @@ html.source-mode-active.outline-visible #toolbar { padding-left: 0; }
 }
 .conflict-banner.visible { display: flex; }
 .conflict-bar { display: flex; align-items: center; gap: 12px; padding: 9px 16px; }
-html.outline-visible .conflict-banner { left: 240px; }
+html.outline-visible .conflict-banner { left: var(--page-content-width); }
 .theme-dark .conflict-banner {
   background: #3d3520;
   border-bottom-color: #7a6532;
@@ -174124,7 +174110,6 @@ html.read-only .block-handle { display: none !important; }
 
 /* Read-only row in the \u22EF actions menu \u2014 push the switch to the right edge, and
    pointer-events:none lets a click anywhere on the row drive the toggle once. */
-.readonly-row .toggle-switch { margin-left: auto; pointer-events: none; }
 
 /* Read-only "you tried to edit" notification \u2014 dark, top-right, one line. */
 .readonly-notice {
@@ -198573,7 +198558,9 @@ img.ProseMirror-separator {
         colwidth
       });
     }
-    if (tr2.docChanged) view.dispatch(tr2);
+    // Dragging a divider changes layout only. Keep the transaction out
+    // of both the content history and the native dirty notification.
+    if (tr2.docChanged) view.dispatch(tr2.setMeta("preventUpdate",!view.rememberWidths).setMeta("addToHistory",!!view.rememberWidths));
   }
   function displayColumnWidth(view, cell2, width3, defaultCellMinWidth) {
     const $cell = view.state.doc.resolve(cell2);
@@ -199362,6 +199349,9 @@ img.ProseMirror-separator {
     "insert-left": "Insert column left",
     "insert-right": "Insert column right",
     "duplicate": "Duplicate column",
+    "fit": "Auto-fit columns",
+    "equal": "Distribute columns evenly",
+    "reset": "Reset column widths",
     "delete": "Delete column"
   };
   function colMenuModel(ctx) {
@@ -199501,15 +199491,9 @@ img.ProseMirror-separator {
 
   // src/webview/tableWidths.ts
   var PX_PER_DASH = 20;
-  var MIN_DASHES = 3;
   var MAX_DASHES = 60;
   var MIN_COL_PX = 60;
   var MAX_COL_PX = MAX_DASHES * PX_PER_DASH;
-  function dashesForWidth(px) {
-    if (!px || px <= 0) return "---";
-    const n2 = Math.min(MAX_DASHES, Math.max(MIN_DASHES, Math.round(px / PX_PER_DASH)));
-    return "-".repeat(n2);
-  }
   function widthForDashes(dashes) {
     return Math.min(MAX_COL_PX, Math.max(MIN_COL_PX, dashes * PX_PER_DASH));
   }
@@ -199956,6 +199940,48 @@ ${element3.innerHTML}
           if (kinds.includes("delete")) sections6.push({ items: [make("delete")] });
           menu.open(rowGrip, sections6);
         }
+        function sizeColumns(kind, target = null) {
+          const table = loc();
+          if (!table || !editor.isEditable) return;
+          const count = table.node.firstChild.childCount;
+          // Spanning HTML cells need a grid map. Leave their layout untouched.
+          if (Array.from(tbody.rows).some(row=>row.cells.length!==count ||
+              Array.from(row.cells).some(cell=>cell.colSpan!==1 || cell.rowSpan!==1))) return;
+          const available = wrapper.parentElement.clientWidth;
+          const min = 60;
+          const widths = Array(count).fill(min);
+          if (kind === "fit") {
+            const ctx = document.createElement("canvas").getContext("2d");
+            for (const row of tbody.rows) for (const cell of row.cells) {
+              const i = cell.cellIndex;
+              if (target!==null && target!==i) continue;
+              const font = getComputedStyle(cell.querySelector("p") || cell);
+              ctx.font = font.fontWeight+" "+font.fontSize+" "+font.fontFamily;
+              widths[i] = Math.max(widths[i],Math.ceil(ctx.measureText(cell.textContent).width)+28);
+            }
+          }
+          // Allocate the extra space above each column's readable minimum
+          // proportionally, so long text wraps within the preview.
+          const extra = Math.max(0,available-count*min);
+          const weight = widths.reduce((sum,w)=>sum+w-min,0);
+          const tr = editor.state.tr;
+          table.node.forEach((row,offset)=>row.forEach((cell,inner,i)=>{
+            if(target!==null && i!==target)return;
+            const width = target!==null ? Math.min(widths[i],Math.max(min,available-(count-1)*min))
+              : min+Math.floor(extra*(weight?(widths[i]-min)/weight:1/count));
+            tr.setNodeMarkup(table.tablePos+2+offset+inner,null,
+              {...cell.attrs,colwidth:kind==="reset"?null:[width]});
+          }));
+          editor.view.dispatch(tr.setMeta("preventUpdate",!editor.view.rememberWidths).setMeta("addToHistory",!!editor.view.rememberWidths));
+        }
+        table3.addEventListener("dblclick", event=>{
+          const cell=event.target.closest("td,th");
+          if(!cell || cell.closest("table")!==table3)return;
+          const rect=cell.getBoundingClientRect();
+          const index=Math.abs(rect.right-event.clientX)<=6 ? cell.cellIndex :
+            Math.abs(rect.left-event.clientX)<=6 ? cell.cellIndex-1 : -1;
+          if(index>=0){event.preventDefault();sizeColumns("fit",index)}
+        });
         function openColMenu(colIdx) {
           const l4 = loc();
           if (!l4) return;
@@ -199970,6 +199996,9 @@ ${element3.innerHTML}
             variant: kind === "delete" ? "danger" : void 0,
             onSelect: () => {
               switch (kind) {
+                case "fit": case "equal": case "reset":
+                  sizeColumns(kind);
+                  break;
                 case "insert-left":
                   run7((ll, i3) => insertColumnRelative(editor, ll, i3, "left"));
                   break;
@@ -199990,6 +200019,7 @@ ${element3.innerHTML}
           if (inserts.length) sections6.push({ items: inserts });
           if (kinds.includes("duplicate")) sections6.push({ items: [make("duplicate")] });
           if (kinds.includes("delete")) sections6.push({ items: [make("delete")] });
+          sections6.splice(1,0,{items:["fit","equal","reset"].map(make)});
           menu.open(colGrip, sections6);
         }
         function hideDropLine() {
@@ -200170,10 +200200,8 @@ ${element3.innerHTML}
     addStorage() {
       return {
         markdown: {
-          // Same output shape as tiptap-markdown's default table serializer,
-          // but the delimiter row's dash counts are proportional to each
-          // column's colwidth (dashesForWidth). Columns without a width keep
-          // the plain "---", so untouched tables serialize exactly as before.
+          // Keep legacy dash counts readable on import. Newly generated
+          // tables have no dependence on transient pixel widths.
           serialize(state4, node2, parent4) {
             if (!isPipeSerializable(node2)) {
               state4.write(tableHtmlFallback(node2, parent4));
@@ -200181,11 +200209,6 @@ ${element3.innerHTML}
               return;
             }
             state4.inTable = true;
-            const widths = [];
-            node2.firstChild?.forEach((cell2) => {
-              const cw = cell2.attrs.colwidth;
-              widths.push(cw?.[0] ?? null);
-            });
             node2.forEach((row, _offset, i3) => {
               state4.write("| ");
               row.forEach((col, _offset2, j3) => {
@@ -200198,7 +200221,7 @@ ${element3.innerHTML}
               state4.write(" |");
               state4.ensureNewLine();
               if (!i3) {
-                const delimiterRow = widths.map(dashesForWidth).join(" | ");
+                const delimiterRow = Array(row.childCount).fill("---").join(" | ");
                 state4.write(`| ${delimiterRow} |`);
                 state4.ensureNewLine();
               }
@@ -246565,60 +246588,77 @@ ${body}
   });
 
   // src/webview/copySelection.ts
+  // Copy visible text only. CellSelection.content() may contain rows
+  // without a table wrapper, so build TSV at the row boundary.
   function selectionPlainText(editor) {
-    const { from: from3, to } = editor.state.selection;
-    if (from3 === to) return "";
-    return editor.state.doc.textBetween(from3, to, "\n\n", "\n");
-  }
-  function selectionHTML(editor) {
-    const { state: state4 } = editor;
-    const { from: from3, to } = state4.selection;
-    if (from3 === to || !state4.schema) return "";
-    try {
-      const slice6 = state4.doc.slice(from3, to);
-      const fragment = DOMSerializer.fromSchema(state4.schema).serializeFragment(slice6.content);
-      const div2 = document.createElement("div");
-      div2.appendChild(fragment);
-      return div2.innerHTML;
-    } catch {
-      return "";
+    const {selection} = editor.state;
+    if (selection.empty) return "";
+    const lines = [];
+    function render(node) {
+      if (node.type.name === "tableRow") {
+        const cells=[];
+        node.forEach(cell => cells.push(cell.textBetween(0,cell.content.size," "," ").replace(/[\t\r\n]+/g," ")));
+        lines.push(cells.join("\t"));
+      } else if (node.isTextblock) {
+        lines.push(node.textBetween(0,node.content.size,"",leaf=>leaf.type.name==="hardBreak"?"\n":leaf.attrs.alt||""));
+      } else if (node.isText) lines.push(node.text);
+      else {
+        if(node.attrs.summary) lines.push(node.attrs.summary);
+        if(node.attrs.alt) lines.push(node.attrs.alt);
+        node.forEach(render);
+      }
     }
+    const slice=selection.content();
+    if(slice.content.firstChild?.isInline)return slice.content.textBetween(0,slice.content.size,"","\n");
+    slice.content.forEach(render);
+    return lines.join("\n");
   }
   function copySelectionAsPlainText(editor, post) {
-    const text6 = selectionPlainText(editor);
-    if (!text6) return;
-    post({ type: "copyText", text: text6, toast: "Copied as plain text" });
+    const text = selectionPlainText(editor);
+    if (text) post({type:"copyText", text});
   }
-  async function writeRich(html2, text6) {
-    try {
-      const clip = navigator.clipboard;
-      if (clip && typeof clip.write === "function" && typeof ClipboardItem !== "undefined") {
-        await clip.write([
-          new ClipboardItem({
-            "text/html": new Blob([html2], { type: "text/html" }),
-            "text/plain": new Blob([text6], { type: "text/plain" })
-          })
-        ]);
-        return true;
+  function copySelectionMarkdown(editor, post) {
+    const {selection}=editor.state;
+    if(selection.empty)return;
+    const text=editor.storage.markdown.serializer.serialize(selection.content().content);
+    if(text)post({type:"copyText",text});
+  }
+  function installPreviewCopy(editor) {
+    const root=editor.view.dom;
+    const internal="application/x-edit-md-slice";
+    root.addEventListener("copy",event=>{
+      if(!event.clipboardData || event.target.closest("input,textarea,[contenteditable=false]"))return;
+      const text=selectionPlainText(editor);
+      if(!text)return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      event.clipboardData.setData("text/plain",text);
+      // Keep ProseMirror slice boundaries for paste inside this app without
+      // advertising rich HTML to other applications.
+      const slice=editor.view.serializeForClipboard(editor.state.selection.content());
+      event.clipboardData.setData(internal,slice.dom.innerHTML);
+    },true);
+    root.addEventListener("paste",event=>{
+      if(!editor.isEditable || editor.view.input.shiftKey || event.shiftKey || event.target.closest("input,textarea,[contenteditable=false]"))return;
+      const html=event.clipboardData?.getData(internal);
+      if(html && editor.view.pasteHTML(html)){
+        event.preventDefault();
+        event.stopImmediatePropagation();
       }
-    } catch {
-    }
-    return false;
-  }
-  async function copySelectionRich(editor, post) {
-    const text6 = selectionPlainText(editor);
-    if (!text6) return;
-    const html2 = selectionHTML(editor);
-    const ok2 = await writeRich(html2, text6);
-    if (ok2) post({ type: "toast", text: "Copied with formatting" });
-    else post({ type: "copyText", text: text6, toast: "Copied" });
+    },true);
+    root.addEventListener("keydown",event=>{
+      if(event.metaKey && event.shiftKey && event.code==="KeyC" && !editor.state.selection.empty){
+        event.preventDefault();
+        copySelectionMarkdown(editor,msg=>window.__mdViewerVscode.postMessage(msg));
+      }
+    },true);
   }
 
   // src/webview/moreMenu.ts
   var MORE_MENU_ITEMS = [
     { id: "turn-into", label: "Turn into", chevron: true },
     { id: "copy", label: "Copy", chevron: false },
-    { id: "copy-plain", label: "Copy as plain text", chevron: false }
+    { id: "copy-markdown", label: "Copy as Markdown", chevron: false }
   ];
   function runMoreMenuAction(id33, deps) {
     switch (id33) {
@@ -246626,10 +246666,10 @@ ${body}
         deps.openTurnInto();
         break;
       case "copy":
-        deps.copyRich();
-        break;
-      case "copy-plain":
         deps.copyPlain();
+        break;
+      case "copy-markdown":
+        deps.copyMarkdown();
         break;
       default:
         break;
@@ -246665,7 +246705,7 @@ ${body}
   var MENU_ICONS = {
     "turn-into": P3.squaresFour,
     "copy": P3.copy,
-    "copy-plain": P3.subtractSquare
+    "copy-markdown": P3.subtractSquare
   };
   function moreMenuHtml() {
     let html2 = "";
@@ -247337,8 +247377,8 @@ ${body}
         e3.stopPropagation();
         runMoreMenuAction(menuItem.dataset.menu, {
           openTurnInto: openInto,
-          copyRich: () => {
-            void copySelectionRich(editor, postToHost);
+          copyMarkdown: () => {
+            copySelectionMarkdown(editor, postToHost);
             closeMenu();
           },
           copyPlain: () => {
@@ -250488,8 +250528,7 @@ ${body}
       TableWithRail.configure({
         // Interactive column resizing (prosemirror-tables columnResizing).
         // View: null keeps OUR NodeView (TableWithRail) in charge — the plugin's
-        // own TableView would otherwise shadow it. Widths persist as colwidth
-        // cell attrs and serialize into delimiter dash counts (tableWidths.ts).
+        // own TableView would otherwise shadow it. Widths are local view state.
         resizable: true,
         cellMinWidth: 60,
         handleWidth: 5,
@@ -250505,7 +250544,7 @@ ${body}
       TextStyle,
       Color4,
       Highlight.configure({ multicolor: true }),
-      Markdown.configure({ transformCopiedText: true }),
+      Markdown.configure({ transformCopiedText: false }),
       preserveNativeWhitespace(callout_default),
       board_default2,
       toggle_default,
@@ -250571,8 +250610,18 @@ ${body}
   function notifyFrontmatterChange() {
     _onFrontmatterChange?.(getFrontmatterInfo());
   }
+  const metadata=window.DocumentMetadata;
+  function splitDocument(markdown) {
+    const split=splitFrontmatter(markdown);
+    const {source,data}=metadata.split(split.body);
+    return {...split,body:source,data};
+  }
+  function applyPresentation(ed,data) {
+    ed.view.rememberWidths=!!data?.remember;
+    metadata.apply(ed,data);
+  }
   function buildRichEditor(element3, initialMarkdown, onChange, onDirty, options2) {
-    const split2 = splitFrontmatter(initialMarkdown);
+    const split2 = splitDocument(initialMarkdown);
     const frontmatter = split2.frontmatter;
     let body;
     try {
@@ -250590,6 +250639,28 @@ ${body}
       // Use the same whitespace policy for initial load, refresh and validation.
       parseOptions: { preserveWhitespace: true },
       editorProps: {
+        // A text-only clipboard has no HTML for WebKit to recognize.
+        // Parse an explicit pipe table (optionally with headings) as closed
+        // blocks. Other text, code and paste-as-plain keep their normal path.
+        clipboardTextParser(text, context, plain) {
+          if (plain || !text.includes("|") || context.depth>1) return null;
+          const parser=editor.storage.markdown.parser.md;
+          const tokens=parser.parse(text,{});
+          if(!tokens.some(t=>t.type==="table_open") ||
+             tokens.some(t=>t.level===0 && !["heading_open","heading_close","table_open","table_close"].includes(t.type)) ||
+             tokens.some(t=>t.children?.some(child=>child.type==="html_inline")))return null;
+          // Markdown parsers may silently truncate excess cells. Keep
+          // irregular input literal so pasting never drops the trailing text.
+          const lines=text.split(/\r?\n/);
+          for(const token of tokens.filter(t=>t.type==="table_open")){
+            const rows=lines.slice(...token.map);
+            const columns=splitRowCells(rows[0]).length;
+            if(rows.some(row=>splitRowCells(row).length!==columns))return null;
+          }
+          const parsed=parseSource(text,{});
+          if(!parsed.lastChild || parsed.lastChild.type.name!=="table")return null;
+          return new Slice(parsed.content,0,0);
+        },
         attributes: { spellcheck: "true" }
       },
       content: body,
@@ -250602,9 +250673,11 @@ ${body}
       }
     });
     const parseSource = (markdown, env) => {
-      const prepared=preprocessMarkdownBoards(preprocessMarkdownCallouts(markdown));
+      const {source,data}=metadata.split(markdown);
+      const prepared=preprocessMarkdownBoards(preprocessMarkdownCallouts(source));
       setPendingTableWidths(scanTableDashCounts(prepared));
-      return createDocument(editor.storage.markdown.parser.parse(prepared,{env}),editor.schema,{preserveWhitespace:true});
+      const parsed=createDocument(editor.storage.markdown.parser.parse(prepared,{env}),editor.schema,{preserveWhitespace:true});
+      return data ? metadata.restore(new Transform(parsed),data).doc : parsed;
     };
     // Avoid formatBlock's pretty-print newlines: those are real whitespace
     // under the rich editor's preservation policy.
@@ -250616,7 +250689,9 @@ ${body}
       // Entities preserve literal model newlines without that block boundary.
       return container.innerHTML.replace(/\n/g,'&#10;');
     });
-    editor.storage.markdown.getMarkdown=()=>editor.sourceDocument.serialize();
+    installPreviewCopy(editor);
+    applyPresentation(editor,split2.data);
+    editor.storage.markdown.getMarkdown=()=>metadata.write(editor.sourceDocument,editor.state.doc,Transform,"save",editor.view.rememberWidths);
     debounce4 = createFlushableDebounce(() => {
       try {
         const markdown2 = editor.storage.markdown.getMarkdown();
@@ -250656,7 +250731,7 @@ ${body}
   }
   function updateContent(markdown2) {
     if (!_editor) return;
-    const split2 = splitFrontmatter(markdown2);
+    const split2 = splitDocument(markdown2);
     _frontmatter = split2.frontmatter;
     let next3;
     try {
@@ -250672,6 +250747,7 @@ ${body}
     const savedTo = sel.to;
     _editor.commands.setContent(next3,false,{preserveWhitespace:true});
     _editor.sourceDocument?.reset(split2.body);
+    applyPresentation(_editor,split2.data);
     try {
       const docSize = _editor.state.doc.content.size;
       const clamp2 = (n2) => Math.max(0, Math.min(n2, Math.max(0, docSize - 1)));
@@ -250682,7 +250758,9 @@ ${body}
     notifyFrontmatterChange();
   }
   function setReadOnly(readOnly) {
-    _editor?.setEditable(!readOnly);
+    // A view lock must not produce an edit or leave Code writable.
+    _editor?.setEditable(!readOnly,false);
+    _sourceEditor?.setEditable(!readOnly,false);
   }
   function getCurrentMarkdown() {
     if (!_editor) return "";
@@ -250757,7 +250835,7 @@ ${body}
     return _sourceEditor;
   }
   function createDiffEditor(element3, markdown2) {
-    const split2 = splitFrontmatter(markdown2);
+    const split2 = splitDocument(markdown2);
     let body;
     try {
       body = preprocessMarkdownBoards(preprocessMarkdownCallouts(split2.body));
@@ -250765,13 +250843,15 @@ ${body}
       body = split2.body;
     }
     setPendingTableWidths(scanTableDashCounts(body));
-    return new Editor({
+    const disk = new Editor({
       element: element3,
       editable: false,
       parseOptions: { preserveWhitespace: true },
       extensions: editorExtensions({ suppressEmptyPlaceholder: true }),
       content: body
     });
+    applyPresentation(disk,split2.data);
+    return disk;
   }
 
   // src/webview/conflictDiff.ts
@@ -251549,7 +251629,7 @@ ${autoPrintScript}
     const collapsed = /* @__PURE__ */ new Set();
     let entries2 = getOutline(editor.view);
     let activePos = null;
-    panelEl.innerHTML = `<div class="outline-panel-list" role="navigation"></div>`;
+    panelEl.innerHTML = `<div class="outline-panel-list" role="navigation" aria-label="Page Content"></div>`;
     const listEl = panelEl.querySelector(".outline-panel-list");
     function hasChildren(idx) {
       const e3 = entries2[idx];
@@ -251570,17 +251650,10 @@ ${autoPrintScript}
     }
     function render8() {
       if (!entries2.length) {
-        listEl.innerHTML = `
-        <div class="outline-rail" aria-hidden="true"></div>
-        <div class="outline-active-marker" aria-hidden="true"></div>
-        <div class="outline-panel-empty">Add a heading to see the outline.</div>
-      `;
+        listEl.innerHTML = '<div class="outline-panel-empty">Add a heading to see it here.</div>';
         return;
       }
-      const rows = [
-        '<div class="outline-rail" aria-hidden="true"></div>',
-        '<div class="outline-active-marker" aria-hidden="true"></div>'
-      ];
+      const rows = [];
       entries2.forEach((e3, idx) => {
         if (isHiddenByCollapse(idx)) return;
         const children2 = hasChildren(idx);
@@ -251596,23 +251669,6 @@ ${autoPrintScript}
       `);
       });
       listEl.innerHTML = rows.join("");
-      positionRail();
-      positionMarker();
-    }
-    function positionRail() {
-      const rail = listEl.querySelector(".outline-rail");
-      if (!rail) return;
-      const visibleRows = listEl.querySelectorAll(".outline-row");
-      if (!visibleRows.length) {
-        rail.style.height = "0px";
-        return;
-      }
-      const first4 = visibleRows[0];
-      const last4 = visibleRows[visibleRows.length - 1];
-      const top3 = first4.offsetTop + 4;
-      const bottom3 = last4.offsetTop + last4.offsetHeight - 4;
-      rail.style.top = `${top3}px`;
-      rail.style.height = `${Math.max(0, bottom3 - top3)}px`;
     }
     function escapeHtml8(s2) {
       return s2.replace(/[&<>"']/g, (c4) => c4 === "&" ? "&amp;" : c4 === "<" ? "&lt;" : c4 === ">" ? "&gt;" : c4 === '"' ? "&quot;" : "&#39;");
@@ -251648,29 +251704,12 @@ ${autoPrintScript}
         row.classList.toggle("active", pos === activePos);
       });
     }
-    function positionMarker() {
-      const liveMarker = listEl.querySelector(".outline-active-marker");
-      if (!liveMarker) return;
-      if (activePos === null) {
-        liveMarker.classList.remove("visible");
-        return;
-      }
-      const row = listEl.querySelector(`.outline-row[data-pos="${activePos}"]`);
-      if (!row) {
-        liveMarker.classList.remove("visible");
-        return;
-      }
-      liveMarker.style.top = `${row.offsetTop + 4}px`;
-      liveMarker.style.height = `${row.offsetHeight - 8}px`;
-      liveMarker.classList.add("visible");
-    }
     function recomputeActive() {
       const next3 = findActiveEntry();
       const nextPos = next3 ? next3.pos : null;
       if (nextPos === activePos) return;
       activePos = nextPos;
       updateActiveClass();
-      positionMarker();
     }
     let scrollTick = false;
     let clickLockedUntil = 0;
@@ -251687,7 +251726,6 @@ ${autoPrintScript}
     function selectEntry(pos) {
       activePos = pos;
       updateActiveClass();
-      positionMarker();
     }
     listEl.addEventListener("click", (e3) => {
       const target = e3.target;
@@ -251724,6 +251762,7 @@ ${autoPrintScript}
     function applyVisibility() {
       document.documentElement.classList.toggle("outline-visible", isPanelOpen());
       toggleBtn.classList.toggle("active", isPanelOpen());
+      toggleBtn.setAttribute("aria-expanded",String(isPanelOpen()));
     }
     function open2() {
       panelEl.classList.remove("hidden");
@@ -252373,10 +252412,6 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
     function set7(on3) {
       state4 = on3;
       deps.root.classList.toggle("read-only", on3);
-      if (deps.toggleSwitch) {
-        deps.toggleSwitch.classList.toggle("on", on3);
-        deps.toggleSwitch.setAttribute("aria-checked", String(on3));
-      }
       if (deps.pill) deps.pill.hidden = !on3;
       if (deps.saveIndicator) deps.saveIndicator.hidden = on3;
       deps.setEditable(!on3);
@@ -252507,6 +252542,7 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
         rememberSent(md2);
         vscode.postMessage({ type: "edit", markdown: md2 });
       }, () => applySaveEvent("localEdit"));
+      getSourceEditor().setEditable(!roController.get(),false);
       sourceEditorReady = true;
     }
     const viewBtns = Array.from(document.querySelectorAll("#view-seg .seg-btn"));
@@ -252516,7 +252552,6 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
     const settingsBtn = document.getElementById("settings-btn");
     const settingsPanel = document.getElementById("settings-panel");
     let settingsPlacement = null;
-    let dotsPlacement = null;
     const fullWidthTog = document.getElementById("full-width-toggle");
     const widthSlider = document.getElementById("width-slider");
     const widthValue = document.getElementById("width-value");
@@ -252528,14 +252563,11 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
     const sourceFullWidthToggle = document.getElementById("source-full-width-toggle");
     const shortenSnippetsToggle = document.getElementById("shorten-snippets-toggle");
     const smartTypographyToggle = document.getElementById("smart-typography-toggle");
-    const readOnlyToggle = document.getElementById("readonly-toggle");
     const readOnlyPill = document.getElementById("readonly-pill");
-    const readOnlyRow = document.getElementById("readonly-row");
     const sourceWordWrapToggle = document.getElementById("source-word-wrap-toggle");
     const refreshBtn = document.getElementById("refresh-btn");
     const roController = createReadOnlyController({
       root: document.documentElement,
-      toggleSwitch: readOnlyToggle,
       pill: readOnlyPill,
       saveIndicator: document.getElementById("save-indicator"),
       setEditable: (editable) => setReadOnly(!editable)
@@ -252546,6 +252578,7 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
     });
     function applyReadOnly(on3) {
       roController.set(on3);
+      vscode.postMessage({type:"readOnlyChanged",value:on3});
     }
     function setAlwaysDarkCode(on3) {
       document.documentElement.classList.toggle("code-always-dark", on3);
@@ -252603,9 +252636,6 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
     });
     smartTypographyToggle.addEventListener("click", () => {
       setSmartTypography(!smartTypographyToggle.classList.contains("on"));
-    });
-    readOnlyRow?.addEventListener("click", () => {
-      applyReadOnly(!roController.get());
     });
     readOnlyPill?.addEventListener("click", () => {
       applyReadOnly(false);
@@ -252781,7 +252811,9 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
       }
       applyThemeState();
       if (!sourceMode) {
-        if (editorReady) updateContent(currentMarkdown);
+        // Returning from an unchanged Code view should keep the existing
+        // rich model, including its session widths, selection and history.
+        if (editorReady && currentMarkdown !== getCurrentMarkdown()) updateContent(currentMarkdown);
       }
       if (findBar?.isOpen()) {
         const previousEditor = sourceMode ? getEditor() : getSourceEditor();
@@ -252912,13 +252944,11 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
     fullWidthTog.addEventListener("click", () => {
       setWidth2(widthMode === "full" ? "normal" : "full");
     });
-    const actionsBtn = document.getElementById("actions-btn");
-    const actionsPanelDots = document.getElementById("actions-panel-dots");
     const actionsPanelFile = document.getElementById("actions-panel-filename");
     const filenameEl = document.getElementById("toolbar-filename");
     const toolbarEl = document.getElementById("toolbar");
     function anyActionsPanelOpen() {
-      return !actionsPanelDots.classList.contains("hidden") || !actionsPanelFile.classList.contains("hidden");
+      return !actionsPanelFile.classList.contains("hidden");
     }
     function syncToolbarPanelState() {
       const open2 = !settingsPanel.classList.contains("hidden") || anyActionsPanelOpen();
@@ -253003,14 +253033,6 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
       sub2.addEventListener("mouseenter", () => clearSubmenuTimers());
       sub2.addEventListener("mouseleave", scheduleSubmenuClose);
     });
-    function closeDotsPanel() {
-      actionsPanelDots.classList.add("hidden");
-      dotsPlacement?.destroy();
-      dotsPlacement = null;
-      closeSubmenu();
-      actionsBtn.classList.remove("active");
-      syncToolbarPanelState();
-    }
     function closeFilenamePanel() {
       actionsPanelFile.classList.add("hidden");
       closeSubmenu();
@@ -253018,7 +253040,6 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
       syncToolbarPanelState();
     }
     function closeAllActionsPanels() {
-      closeDotsPanel();
       closeFilenamePanel();
     }
     function closeSettingsPanel() {
@@ -253067,13 +253088,7 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
         vscode.postMessage({ type: "openInFinder" });
         closeAllActionsPanels();
       });
-      panel2.querySelector(".act-find")?.addEventListener("click", () => {
-        closeAllActionsPanels();
-        closeSettingsPanel();
-        findBar?.open();
-      });
     }
-    bindActions(actionsPanelDots);
     bindActions(actionsPanelFile);
     function buildExportContext() {
       const themeClasses = ["theme-dark", "theme-sepia", "theme-claude"].filter((c4) => document.documentElement.classList.contains(c4));
@@ -253084,27 +253099,21 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
       const fullWidth = widthMode === "full";
       return { filename, themeClasses, editorClasses, pageWidthPx, fullWidth };
     }
-    submenuExport?.querySelector(".act-export-html")?.addEventListener("click", () => {
+    // File menu and filename popover use the same rendered export.
+    // Code may be ahead of Preview, so render its current text separately.
+    function exportPage(type) {
       const ctx = buildExportContext();
-      const html2 = buildHtmlExport(editorEl, ctx);
-      vscode.postMessage({ type: "exportHtml", html: html2 });
-      closeAllActionsPanels();
-    });
-    submenuExport?.querySelector(".act-export-pdf")?.addEventListener("click", () => {
-      const ctx = buildExportContext();
-      const html2 = buildHtmlExport(editorEl, ctx);
-      vscode.postMessage({ type: "exportPdf", html: html2, filename: ctx.filename });
-      closeAllActionsPanels();
-    });
-    const submenuOpen = document.getElementById("actions-submenu-open");
-    submenuOpen?.querySelector(".act-open-clipboard")?.addEventListener("click", () => {
-      vscode.postMessage({ type: "openFromClipboard" });
-      closeAllActionsPanels();
-    });
-    submenuOpen?.querySelector(".act-browse-markdown")?.addEventListener("click", () => {
-      vscode.postMessage({ type: "browseMarkdown" });
-      closeAllActionsPanels();
-    });
+      const host = sourceMode ? document.createElement("div") : editorEl;
+      const temporary = sourceMode ? createDiffEditor(host, getSourceMarkdown()) : null;
+      try {
+        vscode.postMessage({type,html:buildHtmlExport(host,ctx),filename:ctx.filename});
+      } finally {
+        temporary?.destroy();
+        closeAllActionsPanels();
+      }
+    }
+    submenuExport?.querySelector(".act-export-html")?.addEventListener("click", () => exportPage("exportHtml"));
+    submenuExport?.querySelector(".act-export-pdf")?.addEventListener("click", () => exportPage("exportPdf"));
     settingsBtn.addEventListener("click", (e3) => {
       e3.stopPropagation();
       closeAllActionsPanels();
@@ -253120,29 +253129,10 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
       }
       syncToolbarPanelState();
     });
-    function openDotsPanel() {
-      closeSettingsPanel();
-      closeFilenamePanel();
-      findBar?.close();
-      actionsPanelDots.classList.remove("hidden");
-      dotsPlacement?.destroy();
-      dotsPlacement = placeFloating(actionsPanelDots, actionsBtn, { preferX: "right" });
-      actionsBtn.classList.add("active");
-      syncToolbarPanelState();
-    }
-    function toggleDotsPanel() {
-      if (actionsPanelDots.classList.contains("hidden")) openDotsPanel();
-      else closeDotsPanel();
-    }
-    actionsBtn.addEventListener("click", (e3) => {
-      e3.stopPropagation();
-      toggleDotsPanel();
-    });
     let fileOpenTimer = null;
     let fileCloseTimer = null;
     function openFilenamePanel() {
       closeSettingsPanel();
-      closeDotsPanel();
       findBar?.close();
       actionsPanelFile.classList.remove("hidden");
       filenameEl?.classList.add("active");
@@ -253184,9 +253174,6 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
       const t4 = e3.target;
       if (!settingsPanel.classList.contains("hidden") && !settingsPanel.contains(t4) && !settingsBtn.contains(t4)) {
         closeSettingsPanel();
-      }
-      if (!actionsPanelDots.classList.contains("hidden") && !actionsPanelDots.contains(t4) && !actionsBtn.contains(t4) && !(t4 instanceof Element && t4.closest(".actions-submenu"))) {
-        closeDotsPanel();
       }
       if (!actionsPanelFile.classList.contains("hidden") && !actionsPanelFile.contains(t4) && !filenameEl?.contains(t4) && !(t4 instanceof Element && t4.closest(".actions-submenu"))) {
         closeFilenamePanel();
@@ -253438,7 +253425,43 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") flushPendingEdit();
     });
+    const tabSession=window.TabSession({historyKey,HistoryState,Branch,Item,RopeSequence,Step,StepMap,Selection,
+      bookmarks:{text:TextBookmark,node:NodeBookmark,cell:CellBookmark,gap:GapBookmark},all:AllBookmark});
     window.__mdEditorBridge = {
+      menuAction(action) {
+        closeSettingsPanel();
+        closeAllActionsPanels();
+        switch(action) {
+          case "find": findBar?.open(); break;
+          case "readOnly": applyReadOnly(!roController.get()); break;
+          case "exportHtml": case "exportPdf": exportPage(action); break;
+        }
+      },
+      sleepState() {
+        const ed=getEditor();
+        // An edited Code document may have a different rich tree. Defer
+        // sleeping until the two models agree rather than losing rich Undo.
+        if(sourceMode && getSourceMarkdown()!==getCurrentMarkdown())throw Error("Pending source edit");
+        if(!ed.isEditable || document.querySelector("input:focus,textarea:focus"))throw Error("Active control");
+        const roundtrip=ed.sourceDocument.parse(splitFrontmatter(getCurrentMarkdown()).body,{});
+        if(window.SourceDocument.key(roundtrip)!==window.SourceDocument.key(ed.state.doc))throw Error("Inexact reload");
+        return {rich:tabSession.capture(ed),source:sourceMode?tabSession.capture(getSourceEditor()):null,
+          widths:metadata.tableState(ed.state.doc,true),y:window.scrollY,x:window.scrollX};
+      },
+      wakeState(record) {
+        const ed=getEditor();
+        metadata.apply(ed,{tables:record.widths});
+        tabSession.restore(ed,record.rich);
+        if(record.source){setView("source");tabSession.restore(getSourceEditor(),record.source)}
+        requestAnimationFrame(()=>window.scrollTo(record.x,record.y));
+      },
+      restoreDraft(record) {
+        const ed=getEditor(),doc=ed.schema.nodeFromJSON(record.model);
+        doc.check();
+        ed.view.rememberWidths=!!record.remember;
+        ed.view.dispatch(ed.state.tr.replaceWith(0,ed.state.doc.content.size,doc.content));
+        if(!ed.state.doc.eq(doc))throw Error("Could not restore the full editor model");
+      },
       markUnsaved: () => applySaveEvent("localEdit"),
       setContext: (ctx) => {
         setMediaBaseUri(ctx.mediaBaseUri || "");
@@ -253455,6 +253478,30 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
       // Headless test/debug hooks: the live rich editor and the same
       // external-content refresh path the host's sync messages use.
       getEditor: () => editorReady ? getEditor() : null,
+      // Never call flushPendingEdit or getMarkdown here. This path must
+      // survive a broken source mapping, including edits still in debounce.
+      rememberWidths(enabled) {
+        if(sourceMode)throw Error("Switch to Preview to change table settings.");
+        const ed=getEditor();
+        ed.view.rememberWidths=enabled;
+        applySaveEvent("localEdit");
+        vscode.postMessage({type:"edit",markdown:getCurrentMarkdown()});
+      },
+      cleanMarkdown(bold) {
+        const ed=getEditor(), mode=bold?"bold":"plain";
+        if(!sourceMode)return _frontmatter+metadata.write(ed.sourceDocument,ed.state.doc,Transform,mode);
+        const split=splitDocument(getSourceMarkdown());
+        if(!split.data||!bold)return split.frontmatter+split.body;
+        // Project Code independently so export never replaces the live buffer.
+        const base=ed.sourceDocument.parse(split.body,{});
+        const ranges=Object.create(ed.sourceDocument);
+        ranges.reset(split.body,base);
+        return split.frontmatter+metadata.write(ranges,metadata.restore(new Transform(base),split.data).doc,Transform,mode);
+      },
+      recovery: () => sourceMode
+        ? {text:getSourceMarkdown(),mode:"source"}
+        : {text:_frontmatter+getEditor().getText(),mode:"preview",
+           model:getEditor().getJSON(),frontmatter:_frontmatter,source:getEditor().sourceDocument.source,remember:!!getEditor().view.rememberWidths},
       applyContent: (md2) => {
         if (editorReady) updateContent(md2);
       }
@@ -253466,10 +253513,7 @@ These are the exact on-disk formats MD Editor Plus needs so each block renders i
       rich: getEditor, source: getSourceEditor, isSource: () => sourceMode,
       sourceMarkdown: getSourceMarkdown,
       parse(markdown) {
-        const split=splitFrontmatter(markdown);
-        const body=preprocessMarkdownBoards(preprocessMarkdownCallouts(split.body));
-        setPendingTableWidths(scanTableDashCounts(body));
-        return createDocument(getEditor().storage.markdown.parser.parse(body),getEditor().schema,{preserveWhitespace:true});
+        return getEditor().sourceDocument.parse(splitFrontmatter(markdown).body,{});
       },
       replace(markdown) {
         // Explicit replacement does not need to serialize the discarded buffer.

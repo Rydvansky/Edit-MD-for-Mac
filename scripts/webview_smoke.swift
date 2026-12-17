@@ -284,8 +284,13 @@ guard asInts(colwidths?["weighted"]) == [80, 200] else {
 }
 NSLog("[smoke] parse: uniform table attr-free, proportional table restored [80, 200]")
 
-// Simulate a resize: set colwidth [240, 480] on the proportional table via a
-// PM transaction (what the columnResizing plugin does on drag end).
+// Resizing changes the editor view only. Capture the source before the drag
+// transaction so the comparison also includes any earlier editor changes.
+guard let beforeResize = evalJS("window.__mdEditorBridge.getMarkdown()", "getMarkdown before resize") as? String else {
+    NSLog("[smoke] FAIL: getMarkdown before resize")
+    exit(1)
+}
+// Simulate a resize via a PM transaction, as columnResizing does on drag end.
 let resized = evalJS("""
 (() => {
   const ed = window.__mdEditorBridge.getEditor();
@@ -297,7 +302,7 @@ let resized = evalJS("""
     return true;
   });
   if (!tableNode) return 'not found';
-  const widths = [240, 480];
+  const widths = [83, 310];
   const tr = ed.state.tr;
   let rowPos = tablePos + 1;
   tableNode.forEach((row) => {
@@ -314,20 +319,15 @@ let resized = evalJS("""
 """, "resize tx") as? String
 guard resized == "ok" else { NSLog("[smoke] FAIL: resize transaction: %@", String(describing: resized)); exit(1) }
 
-let afterResize = evalJS("window.__mdEditorBridge.getMarkdown()", "getMarkdown after resize") as? String ?? ""
-// 240px → 12 dashes, 480px → 24 dashes (1 dash ≈ 20px).
-let wantDelim = "| ------------ | ------------------------ |"
-if !afterResize.contains(wantDelim) {
-    NSLog("[smoke] FAIL: resized table did not serialize proportional dashes; want %@ in output", wantDelim)
+guard let afterResize = evalJS("window.__mdEditorBridge.getMarkdown()", "getMarkdown after resize") as? String,
+      afterResize.utf8.elementsEqual(beforeResize.utf8) else {
+    NSLog("[smoke] FAIL: resizing changed the Markdown source")
     exit(1)
 }
-if afterResize.contains("| ------ | ------ |") {
-    NSLog("[smoke] FAIL: uniform table unexpectedly kept non-baseline dashes")
-    exit(1)
-}
-NSLog("[smoke] serialize: resized [240, 480] → 12/24 dashes; uniform table stays '---'")
+NSLog("[smoke] resize [83, 310] leaves Markdown byte-identical")
 
-// Feed the resized markdown back through the real parse path (host sync path).
+// Reparse the unchanged source through the host sync path. Widths come from
+// the original delimiter dashes, so the transient drag widths are discarded.
 _ = evalJS("window.__mdEditorBridge.applyContent(\(String(data: try! JSONEncoder().encode(afterResize), encoding: .utf8)!)); 'ok'", "applyContent")
 Thread.sleep(forTimeInterval: 1.0)
 let restored = evalJS("""
@@ -346,15 +346,15 @@ let restored = evalJS("""
   return out;
 })()
 """, "restored colwidth") as? [String: Any]
-guard asInts(restored?["weighted"]) == [240, 480] else {
-    NSLog("[smoke] FAIL: colwidth not restored after re-parse (want [240, 480]): %@", String(describing: restored?["weighted"]))
+guard asInts(restored?["weighted"]) == [80, 200] else {
+    NSLog("[smoke] FAIL: original delimiter widths not restored after re-parse (want [80, 200]): %@", String(describing: restored?["weighted"]))
     exit(1)
 }
 guard asInts(restored?["uniform"]) == [0, 0] else {
     NSLog("[smoke] FAIL: uniform table gained colwidth after re-parse: %@", String(describing: restored?["uniform"]))
     exit(1)
 }
-NSLog("[smoke] re-parse: widths [240, 480] restored; uniform table still attr-free")
+NSLog("[smoke] re-parse: original widths [80, 200] restored; uniform table still attr-free")
 
 
 func normalize(_ s: String) -> String {
@@ -370,6 +370,55 @@ if !identical {
     let start = max(0, i - 40), endA = min(a.count, i + 40), endB = min(b.count, i + 40)
     NSLog("[smoke] first diff at char %d\n  original : %@\n  roundtrip: %@", i, String(a[start..<endA]).replacingOccurrences(of: "\n", with: "\\n"), String(b[start..<endB]).replacingOccurrences(of: "\n", with: "\\n"))
 }
+
+let copyCheck = evalJS(#"""
+(() => {
+ const api=window.__mdEditorBridge, ed=api.getEditor();
+ const original=api.getMarkdown();
+ try {
+  const md="### Type Scale\n\n| Role | Size | Token |\n|------|------|-------|\n| caption | 10px | `--text-caption` |\n";
+  api.applyContent("");
+  const input=new DataTransfer();
+  input.setData("text/plain",md);
+  const paste=new Event("paste",{bubbles:true,cancelable:true});
+  Object.defineProperty(paste,"clipboardData",{value:input});
+  ed.view.dom.dispatchEvent(paste);
+  if(ed.state.doc.lastChild.type.name!=="table") return "paste failed "+ed.state.doc.toString();
+  const pasted=api.getMarkdown();
+  const pastedCell=ed.view.dom.querySelector('th');
+  pastedCell.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,clientX:pastedCell.getBoundingClientRect().right}));
+  if(api.getMarkdown()!==pasted)return "pasted table changed on fit";
+  if(pasted.includes("<table")||!pasted.includes("`--text-caption`"))return "paste lost markdown";
+  api.applyContent(md);
+  const cell=ed.view.dom.querySelector('th'), rect=cell.getBoundingClientRect();
+  const revision=window.__nativeEditor.state().revision;
+  cell.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,clientX:rect.right}));
+  if(!ed.state.doc.lastChild.firstChild.firstChild.attrs.colwidth || revision!==window.__nativeEditor.state().revision || api.getMarkdown()!==md)return 'autofit failed';
+  const width=ed.state.doc.lastChild.firstChild.firstChild.attrs.colwidth[0];
+  document.querySelector('[data-view=source]').click();
+  document.querySelector('[data-view=preview]').click();
+  if(ed.state.doc.lastChild.firstChild.firstChild.attrs.colwidth?.[0]!==width)return "view change lost width";
+  ed.commands.selectAll();
+  const data=new DataTransfer();
+  const event=new Event('copy',{bubbles:true,cancelable:true});
+  Object.defineProperty(event,'clipboardData',{value:data});
+  ed.view.dom.dispatchEvent(event);
+  if(data.getData('text/plain')!=='Type Scale\nRole\tSize\tToken\ncaption\t10px\t--text-caption')return 'copy: '+JSON.stringify(data.getData('text/plain'));
+  let copied;
+  const post=window.__mdViewerVscode.postMessage;
+  try {
+   window.__mdViewerVscode.postMessage=m=>{if(m.type==='copyText')copied=m.text};
+   ed.view.dom.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyC',metaKey:true,shiftKey:true,bubbles:true,cancelable:true}));
+  } finally { window.__mdViewerVscode.postMessage=post }
+  if(!copied?.includes('### Type Scale')||!copied.includes('`--text-caption`'))return 'Markdown copy failed '+copied;
+  let at;
+  ed.state.doc.descendants((node,pos)=>{if(node.text==='10px')at=pos});
+  ed.view.dispatch(ed.state.tr.insertText('12px',at,at+4));
+  return api.getMarkdown()===md.replace('10px','12px')?'ok':'cell edit rewrote table';
+ } finally { api.applyContent(original) }
+})()
+"""#, "copy and fit") as? String
+guard copyCheck == "ok" else { NSLog("FAIL: %@",copyCheck ?? "missing copy result"); exit(1) }
 
 // Exercise source edits and the close lock after the table regression checks.
 _ = evalJS("document.querySelector('[data-view=source]').click(); true", "source")

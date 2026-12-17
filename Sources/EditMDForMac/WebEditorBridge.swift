@@ -81,6 +81,50 @@ final class WebEditorBridge: NSObject, ObservableObject, DocumentEditor, WKNavig
         return reply
     }
 
+    func exportMarkdown(bold: Bool) async throws -> String {
+        guard ready, let result = try await send(["type":"export","bold":bold])["markdown"] as? String
+        else { throw EditorProtocolError.notReady }
+        return result
+    }
+
+    func menuAction(_ action: String) {
+        switch action {
+        case "find", "readOnly", "exportHtml", "exportPdf":
+            fire(["type":"menu","action":action])
+        default:
+            actions?.handle(["type":action])
+        }
+    }
+
+    func rememberWidths(_ enabled: Bool) async throws {
+        _ = try await send(["type":"widths","enabled":enabled])
+    }
+
+    func tabData() async throws -> String {
+        guard ready, let data = try await send(["type":"sleep"])["data"] as? String
+        else { throw EditorProtocolError.notReady }
+        return data
+    }
+
+    func releasePage() {
+        ready = false
+        channelID = UUID()
+        loadedDocumentID = nil
+        loadTask?.cancel()
+        loadTask = nil
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "mdEditor")
+        webView?.navigationDelegate = nil
+        webView?.stopLoading()
+        webView = nil
+    }
+
+    func recoveryData() async throws -> Data {
+        guard ready else { throw EditorProtocolError.notReady }
+        let reply = try await send(["type": "recovery"])
+        guard let data = reply["data"] as? String else { throw EditorProtocolError.invalidReply }
+        return Data(data.utf8)
+    }
+
     func snapshot(lock: Bool) async throws -> EditorSnapshot? {
         // Before initialization there cannot be user edits in this page.
         if !ready { return nil }
@@ -138,6 +182,21 @@ final class WebEditorBridge: NSObject, ObservableObject, DocumentEditor, WKNavig
                     guard !Task.isCancelled, store.documentID == id else { return }
                     loadedDocumentID = id
                     ready = true
+                    store.readOnly = false
+                    if let draft = store.pendingDraft {
+                        _ = try await send(["type":"draft","data":draft])
+                        store.pendingDraft = nil
+                    }
+                    if store.waking {
+                        defer { store.waking = false; TabCache.clear(id) }
+                        do {
+                            let data = try String(contentsOf:TabCache.file(id),encoding:.utf8)
+                            _ = try await send(["type":"wake","data":data])
+                        } catch {
+                            store.showError("The document reopened without its previous view or undo history.", recovery:error.localizedDescription)
+                        }
+                    }
+                    if store.isDirty { setSaveState("failed",revision:store.session.revision) }
                     store.restoreComparison()
                     store.requestDiskCheck()
                 } catch { if !Task.isCancelled { store.showError("Could not initialize the editor.", recovery: error.localizedDescription) } }
@@ -148,6 +207,7 @@ final class WebEditorBridge: NSObject, ObservableObject, DocumentEditor, WKNavig
               message["documentID"] as? String == store.documentID.uuidString,
               let revision = message["revision"] as? Int, revision >= 0 else { return }
         switch type {
+        case "readOnlyChanged": store.readOnly = message["value"] as? Bool ?? false
         case "dirty": _ = store.markEdited(documentID: store.documentID, revision: revision)
         case "edit":
             if let markdown = message["markdown"] as? String {

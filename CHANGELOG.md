@@ -1,5 +1,33 @@
 # Changelog
 
+## [2.1.22] - 2026-12-17
+
+- Moved the toolbar’s More actions menu into the native File, Edit and View menus. Read Only applies to both Preview and Code. HTML and PDF export use the latest Code text.
+- Renamed Outline to Page Content, removed the decorative rail, reduced indentation and set a 4 px gap to the page in both regular and full-width layouts.
+
+## [2.1.21] - 2026-12-17
+
+- Store new palette colors, highlights, underline and optional column widths in a versioned final Markdown comment. Skip ambiguous matches and fall back to bold for invalid palette entries at verified locations.
+- Export Clean Markdown creates a separate copy with optional conversion to bold.
+- Open Draft in Storage & Recovery restores Preview content or Code text in a new unsaved document.
+- Added Command-T, Command-N and Command-1 through Command-9. A batch of files opens with background editors deferred until selection. Background tabs can release WebKit pages after idle time or memory pressure. Restore verified editor history, selection, scroll and widths on wake.
+- Added disk-backed session cleanup, recovery location guidance and a tab memory regression harness.
+
+## [2.1.20] - 2026-12-17
+
+### Fixed
+
+- Resizing a Preview table no longer encodes pixel widths in Markdown or forces HTML conversion. Existing delimiter spacing is preserved during simple text edits.
+- Failed conversions offer a close option with an independent recovery checkpoint and a warning if the checkpoint failed.
+- Finder, Open and file drops focus the existing document, including pending opens and symbolic links. New files open in detachable macOS tabs.
+
+### Added
+
+- Storage & Recovery in the app menu shows the recovery directory, opens Finder and extracts readable text from JSON checkpoints.
+- Column menu actions fit, distribute and reset widths. Double-click a column edge to fit one column.
+- Preview copies plain text with tab-separated table cells. Copy as Markdown is available in the selection menu and with Command-Shift-C.
+- Plain-text pipe table paste in Preview and a Type Scale example in the demo.
+
 ## [2.1.19] - 2026-10-31
 
 Consolidated release notes for Edit MD for Mac.

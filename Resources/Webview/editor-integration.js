@@ -33,7 +33,7 @@ window.NativeEditorIntegration = {
         props:{decorations:state=>key.getState(state)}}));
     }
     api.activeState=()=>{
-      return {mode:tools.isSource()?'source':'preview',signature:window.SourceDocument.key(active().state.doc)};
+      return {mode:tools.isSource()?'source':'preview',signature:window.SourceDocument.key(active().state.doc)+(active().view.rememberWidths?JSON.stringify(DocumentMetadata.tableState(active().state.doc,true)):'')};
     };
     let cachedMarkdown=null,cachedUnits=null;
     const baseline=markdown=>{if(markdown!==cachedMarkdown){cachedUnits=units(tools.parse(markdown));cachedMarkdown=markdown}return cachedUnits};

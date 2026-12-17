@@ -171,6 +171,21 @@ This paragraph uses the standard editor text size. The table text should match i
 |--------------------|---------|
 | Same as this line  | Inherited |
 
+### Type Scale
+
+Drag a divider or double-click it to fit a column. Switch to Code to check that the table stays in Markdown.
+
+| Role | Family | Weight | Size | Line Height | Letter Spacing | Token |
+|------|--------|--------|------|-------------|----------------|-------|
+| caption | — | — | 10px | 1.6 | — | `--text-caption` |
+| body-sm | — | — | 14px | 1.5 | 0.14px | `--text-body-sm` |
+| body | — | — | 16px | 1.5 | 0.16px | `--text-body` |
+| subheading | — | — | 18px | 1.6 | — | `--text-subheading` |
+| body-lg | — | — | 20px | 1.35 | — | `--text-body-lg` |
+| heading-sm | — | — | 32px | 1.13 | -0.64px | `--text-heading-sm` |
+| heading | — | — | 36px | 1.17 | -0.72px | `--text-heading` |
+| display | — | — | 48px | 1.08 | -0.96px | `--text-display` |
+
 ### Basic Table
 
 | Column A      | Column B           | Column C      |

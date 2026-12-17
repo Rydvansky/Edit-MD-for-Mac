@@ -118,3 +118,20 @@
 - Generated whitespace-sensitive HTML uses `data-md-whitespace` parse rules and newline entities. Do not run Markdown HTML pretty-print cleanup over those text nodes.
 - Callout parsing must exclude the decorative emoji and use only `.callout-content` when present. Compare CSS colors semantically (hex versus rgb/rgba); missing highlight color must parse as null, not an empty string.
 - Board marker/table/marker regions map to one source range, just as a details region maps to one toggle. Board source attributes exclude whitespace outside their closing marker.
+
+## Session Layout and Recovery
+
+- Table colwidth is session layout. Ignore it in content comparisons without mutating ProseMirror attrs. Leave row and column spans intact. Check resize followed by a cell edit, including non-multiple-of-20 widths, with scripts/webview_smoke.swift.
+- Checkpoint the live model independently of Markdown conversion. Protect writes with document identity and a generation check so a late callback cannot recreate a discarded checkpoint. Keep the Storage & Recovery menu accurate when storage changes.
+- Reserve a file before opening it asynchronously. Verify repeat opens, tab selection and detaching in scripts/tabs_smoke.swift.
+
+## Metadata and Sleeping Tabs
+
+- The final edit-md:v1 record is separate from the author's source ranges. Preserve unknown versions and ordinary comments. Verify block anchors before reapplying style and run scripts/source_roundtrip.swift for clean export and reparse coverage.
+- Before sleeping, check document identity, selection, history decoding and reparse equivalence. A dirty tab also needs a durable recovery checkpoint. Release the WKWebView and its script handler only when the tab remains hidden. Recheck disk on wake.
+- Compile scripts/tab_memory.swift with -DARCHITECTURE_SMOKE and the app sources. Pass 20 to check ordinary idle suspension followed by pressure, wake and Undo. Keep RSS estimates separate from system physical memory.
+
+## Native Menus and Page Content
+
+- Observe both the active window’s store and its asynchronous load in menu views. AppKit-hosted tabs can lack a focused SwiftUI scene. Check menu availability after macOS requests menu updates.
+- Measure the Page Content gap from the panel’s right edge to a heading’s left edge in both width modes. Use scripts/tabs_smoke.swift for this, Find and the read-only lock across Preview and Code.

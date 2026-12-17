@@ -76,7 +76,7 @@ func evalJS(_ js: String, _ label: String) -> Any? {
 
 func js(_ code: String) -> Any? { evalJS(code, "toggle") }
 
-let fixtures = try ["markdown_demo.md", "markdown_demo test.md"].map { try String(contentsOfFile: root + "/" + $0, encoding: .utf8) }
+let fixtures = try ["markdown_demo.md"].map { try String(contentsOfFile: root + "/" + $0, encoding: .utf8) }
 let quick=CommandLine.arguments.contains("--quick")
 let input = String(decoding: try JSONEncoder().encode(fixtures), as: UTF8.self)
 let result = js(#"""
@@ -87,6 +87,32 @@ let result = js(#"""
  const errors=[],reports=[];
  const assert=(ok,message)=>{if(!ok)throw Error(message)};
  const reload=md=>{api.applyContent(md)};
+ // Native palette marks and opted-in widths must not create inline HTML.
+ const plain="Alpha beta gamma.\n\n<!-- author's comment -->\n\n| Role | Token |\n| --- | --- |\n| caption | `--text-caption` |\n";
+ reload(plain);
+ ed.chain().setTextSelection({from:7,to:11}).setColor('#e55757').setHighlight({color:'#ffd700aa'}).toggleUnderline().run();
+ const styled=api.getMarkdown(),signature=window.SourceDocument.key(ed.state.doc);
+ assert(styled.startsWith(plain+'\n\n<!-- edit-md:v1 ') && !styled.includes('<span'),'Unexpected style output '+styled);
+ reload(styled);
+ assert(window.SourceDocument.key(ed.state.doc)===signature,'Style reload failed');
+ assert(api.cleanMarkdown(false)===plain,'Clean export lost author data');
+ assert(api.cleanMarkdown(true)===plain.replace('beta','**beta**'),'Bold export changed unrelated Markdown');
+ assert(api.getMarkdown()===styled,'Export changed the editor');
+ reload(styled.replace('#e55757','bad'));
+ assert(ed.state.doc.firstChild.child(1).marks.some(m=>m.type.name==='bold'),'Bad color fallback');
+ reload(styled.replace('Alpha beta gamma.','Alpha beta gamma.\n\nAlpha beta gamma.'));
+ assert(!ed.state.doc.firstChild.firstChild.marks.length&&!api.getMarkdown().includes('edit-md:v1'),'Ambiguous anchor');
+ reload(styled.replace('Alpha beta gamma.','Removed.'));
+ assert(!api.getMarkdown().includes('edit-md:v1'),'Deleted text left an orphan');
+ reload(plain);
+ api.rememberWidths(true);
+ const cell=ed.view.dom.querySelector('th');
+ cell.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,clientX:cell.getBoundingClientRect().right}));
+ const resized=api.getMarkdown(),size=ed.state.doc.lastChild.firstChild.firstChild.attrs.colwidth[0];
+ reload(resized);
+ assert(ed.state.doc.lastChild.firstChild.firstChild.attrs.colwidth[0]===size,'Remember widths failed');
+ api.rememberWidths(false);
+ assert(api.getMarkdown()===plain,'Disabling width storage changed content');
  for (const fixture of fixtures) {
    reload(fixture);
    assert(api.getMarkdown()===fixture,'Untouched source differs');

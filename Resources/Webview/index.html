@@ -6,6 +6,8 @@
   <title>Edit MD for Mac</title>
   <link rel="stylesheet" href="external-comparison.css">
   <script src="comparison-diff.js"></script>
+  <script src="tab-session.js"></script>
+  <script src="document-metadata.js"></script>
   <script src="source-document.js"></script>
   <script src="editor-integration.js"></script>
   <script src="external-comparison.js"></script>
@@ -17,7 +19,7 @@
       <button class="seg-btn active" data-view="preview" data-tip="Notion view — rich rendering"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 256 256"><path d="M251,123.13c-.37-.81-9.13-20.26-28.48-39.61C196.63,57.67,164,44,128,44S59.37,57.67,33.51,83.52C14.16,102.87,5.4,122.32,5,123.13a12.08,12.08,0,0,0,0,9.75c.37.82,9.13,20.26,28.49,39.61C59.37,198.34,92,212,128,212s68.63-13.66,94.48-39.51c19.36-19.35,28.12-38.79,28.49-39.61A12.08,12.08,0,0,0,251,123.13ZM128,188c-30.59,0-58.67-11.7-79.4-32.48C74.93,142.73,101.41,128,128,128s53.07,14.73,79.4,27.52C186.67,176.3,158.59,188,128,188Zm0-104a44,44,0,1,0,44,44A44.05,44.05,0,0,0,128,84Zm0,64a20,20,0,1,1,20-20A20,20,0,0,1,128,148Z"/></svg><span class="seg-label">Preview</span></button>
       <button class="seg-btn" data-view="source" data-tip="Source view — raw markdown"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 256 256"><path d="M96,73,34.06,128,96,183A12,12,0,1,1,80,201L8,137A12,12,0,0,1,8,119L80,55A12,12,0,0,1,96,73ZM248,119,176,55A12,12,0,1,0,160,73l61.91,55L160,183A12,12,0,1,0,176,201l72-64A12,12,0,0,0,248,119Z"/></svg><span class="seg-label">Code</span><span class="fm-badge hidden" id="fm-badge" aria-hidden="true"></span></button>
     </div>
-    <button class="toolbar-icon" id="outline-btn" data-tip="Outline (⌘⇧O)"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="22" stroke-linecap="round" viewBox="0 0 256 256"><line x1="40" y1="64" x2="60" y2="64"/><line x1="100" y1="64" x2="216" y2="64"/><line x1="80" y1="128" x2="100" y2="128"/><line x1="140" y1="128" x2="216" y2="128"/><line x1="80" y1="192" x2="100" y2="192"/><line x1="140" y1="192" x2="216" y2="192"/></svg></button>
+    <button class="toolbar-icon" id="outline-btn" aria-label="Page Content" data-tip="Page Content (⌘⇧O)"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="22" stroke-linecap="round" viewBox="0 0 256 256"><line x1="40" y1="64" x2="60" y2="64"/><line x1="100" y1="64" x2="216" y2="64"/><line x1="80" y1="128" x2="100" y2="128"/><line x1="140" y1="128" x2="216" y2="128"/><line x1="80" y1="192" x2="100" y2="192"/><line x1="140" y1="192" x2="216" y2="192"/></svg></button>
     <button class="toolbar-icon" id="structure-map-btn" data-tip="Structure map"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="currentColor" stroke-width="20" stroke-linecap="round" viewBox="0 0 256 256"><line x1="176" y1="52" x2="216" y2="52"/><line x1="176" y1="100" x2="204" y2="100"/><line x1="176" y1="148" x2="216" y2="148"/><line x1="176" y1="196" x2="204" y2="196"/><rect x="40" y="84" width="80" height="88" rx="10" fill="currentColor" fill-opacity="0.18" stroke-width="16"/></svg></button>
     <span class="toolbar-filename" id="toolbar-filename"></span>
     <span class="save-indicator" id="save-indicator" aria-live="polite"></span>
@@ -25,7 +27,6 @@
     <span class="toolbar-spacer"></span>
     <button class="toolbar-icon" id="fullwidth-btn" data-tip="Full width — use the entire window width" aria-pressed="false"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 256 256"><path d="M240.49,136.49l-32,32a12,12,0,0,1-17-17L203,140H53l11.52,11.51a12,12,0,0,1-17,17l-32-32a12,12,0,0,1,0-17l32-32a12,12,0,1,1,17,17L53,116H203a12,12,0,0,1,17-17l32,32A12,12,0,0,1,240.49,136.49Z"/></svg></button>
     <button class="toolbar-icon" id="settings-btn" data-tip="Display settings"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 256 256"><path fill-rule="evenodd" d="M128 196a68 68 0 1 0 0-136 68 68 0 0 0 0 136Zm0-34a34 34 0 1 0 0-68 34 34 0 0 0 0 68Z"/><rect x="114" y="14" width="28" height="54" rx="9"/><rect x="114" y="188" width="28" height="54" rx="9"/><rect x="14" y="114" width="54" height="28" rx="9"/><rect x="188" y="114" width="54" height="28" rx="9"/><rect x="114" y="14" width="28" height="54" rx="9" transform="rotate(45 128 128)"/><rect x="114" y="188" width="28" height="54" rx="9" transform="rotate(45 128 128)"/><rect x="14" y="114" width="54" height="28" rx="9" transform="rotate(45 128 128)"/><rect x="188" y="114" width="54" height="28" rx="9" transform="rotate(45 128 128)"/></svg></button>
-    <button class="toolbar-icon" id="actions-btn" data-tip="More actions"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 256 256"><path d="M156,128a28,28,0,1,1-28-28A28,28,0,0,1,156,128ZM48,100a12,12,0,1,0,12,12A12,12,0,0,0,48,100Zm160,0a12,12,0,1,0,12,12A12,12,0,0,0,208,100Z"/></svg></button>
   </div>
   <div class="settings-panel hidden" id="settings-panel">
     <div class="settings-section">
@@ -135,29 +136,11 @@
     <button class="settings-action act-finder" data-tip="Reveal this file in your OS file browser"><span class="settings-action-label">Open in Finder</span></button>
     <button class="settings-action act-export-menu" data-submenu="export"><span class="settings-action-label">Export</span><span class="settings-action-caret">›</span></button>
   </div>
-  <div class="actions-panel hidden" id="actions-panel-dots" data-anchor="dots">
-    <button class="settings-action act-find" data-tip="Find text in this document (⌘F / Ctrl+F)"><span class="settings-action-label">Find in page</span></button>
-    <div class="actions-sep"></div>
-    <div class="settings-action readonly-row" id="readonly-row" data-tip="Lock this file — blocks typing and structural edits (never persists; reopen to edit)"><span class="settings-action-label">Read only</span><button class="toggle-switch" id="readonly-toggle" role="switch" aria-checked="false" tabindex="-1"></button></div>
-    <div class="actions-sep"></div>
-    <button class="settings-action act-copy" data-tip="Copy the entire markdown to clipboard"><span class="settings-action-label">Copy page content</span></button>
-    <button class="settings-action act-copy-path" data-tip="Copy the absolute file path to clipboard"><span class="settings-action-label">Copy file path</span></button>
-    <button class="settings-action act-duplicate" data-tip="Save a copy of this file in the same folder"><span class="settings-action-label">Duplicate</span></button>
-    <button class="settings-action act-finder" data-tip="Reveal this file in your OS file browser"><span class="settings-action-label">Open in Finder</span></button>
-    <button class="settings-action act-open-menu" data-submenu="open" data-tip="Open another markdown file"><span class="settings-action-label">Open</span><span class="settings-action-caret">›</span></button>
-    <div class="actions-sep"></div>
-    <div class="actions-group-label">Export &amp; tools</div>
-    <button class="settings-action act-export-menu" data-submenu="export"><span class="settings-action-label">Export</span><span class="settings-action-caret">›</span></button>
-  </div>
   <div class="outline-panel hidden" id="outline-panel"></div>
   <div class="structure-map" id="structure-map" aria-hidden="true"></div>
   <div class="actions-submenu hidden" id="actions-submenu-export" role="menu">
     <button class="settings-action act-export-html" data-tip="Save the rendered view as a standalone HTML file"><span class="settings-action-label">Export to HTML</span></button>
     <button class="settings-action act-export-pdf" data-tip="Render to PDF"><span class="settings-action-label">Export to PDF</span></button>
-  </div>
-  <div class="actions-submenu hidden" id="actions-submenu-open" role="menu">
-    <button class="settings-action act-open-clipboard" data-tip="Read a file path from the clipboard and open that markdown file"><span class="settings-action-label">From clipboard path</span></button>
-    <button class="settings-action act-browse-markdown" data-tip="Pick a markdown file from disk"><span class="settings-action-label">Browse files…</span></button>
   </div>
   <div id="editor"></div>
   <div id="source-view">

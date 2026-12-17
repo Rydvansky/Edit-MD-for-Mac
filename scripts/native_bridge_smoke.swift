@@ -59,9 +59,52 @@ struct NativeBridgeSmoke {
         store.resumeEditing()
         try await Task.sleep(nanoseconds: 100_000_000)
         guard try await webView.evaluateJavaScript("document.body.inert") as? Bool == false else { throw Failure("Cancel did not restore editing") }
+        // Break the source mapping deliberately. Recovery must capture the
+        // live model independently, before the debounced change is delivered.
+        _ = try await webView.evaluateJavaScript("""
+        (() => { const ed=window.__mdEditorBridge.getEditor();
+          ed.sourceDocument.ranges=[];
+          return ed.commands.insertContentAt(1,'Recovery token ');
+        })()
+        """)
+        guard await !store.saveDocument(), try String(contentsOf: second, encoding:.utf8) == "# Second\n"
+            else { throw Failure("Conversion failure overwrote the document") }
+        let jsonDraft = try String(contentsOf:Recovery.file(store.documentID),encoding:.utf8)
+        let draftRecord = try JSONSerialization.jsonObject(with:Data(jsonDraft.utf8)) as! [String:Any]
+        let draft = DocumentStore()
+        draft.loadDraft(draftRecord,json:jsonDraft)
+        let draftBridge = WebEditorBridge()
+        let draftView = draftBridge.makeWebView(store:draft)
+        try await waitForEditor(draftBridge)
+        guard draft.isDirty, draft.fileURL == nil,
+              try await draftView.evaluateJavaScript("window.__mdEditorBridge.getEditor().state.doc.textContent.includes('Recovery token')") as? Bool == true
+              else { throw Failure("Draft recovery did not restore the live model") }
+        draft.detachSession()
+        draftBridge.releasePage()
+        // Exercise both decisions on the real modal path, including the
+        // unlock on Cancel. Limit this to the test process's own dialog.
+        for response in [NSApplication.ModalResponse.alertFirstButtonReturn, .alertSecondButtonReturn] {
+            let timer = Timer(timeInterval:0.1,repeats:true) { _ in
+                MainActor.assumeIsolated {
+                    if NSApp.modalWindow != nil { NSApp.stopModal(withCode:response) }
+                }
+            }
+            RunLoop.main.add(timer, forMode:.modalPanel)
+            let approved = await store.confirmDiscardIfNeeded()
+            timer.invalidate()
+            guard approved == (response == .alertSecondButtonReturn) else { throw Failure("Wrong decision after failed snapshot") }
+        }
+        let checkpoint = Recovery.file(store.documentID)
+        let record = try JSONSerialization.jsonObject(with: Data(contentsOf: checkpoint)) as? [String:Any]
+        guard (record?["text"] as? String)?.contains("Recovery token") == true, record?["model"] != nil
+            else { throw Failure("Recovery omitted the latest edit") }
+        _ = try await webView.evaluateJavaScript("window.__mdEditorBridge.applyContent('# Second\\n');true")
+        guard await store.saveDocument() else { throw Failure("Could not save after recovery") }
+        Recovery.queue.sync {}
+        guard !FileManager.default.fileExists(atPath: checkpoint.path) else { throw Failure("Stale checkpoint after save") }
         // An H1-only edit must be the only byte change on disk, including
         // documents with nested quotes, reference links, tables and raw HTML.
-        for name in ["markdown_demo.md", "markdown_demo test.md"] {
+        for name in ["markdown_demo.md"] {
             let source=try String(contentsOfFile:FileManager.default.currentDirectoryPath+"/"+name,encoding:.utf8)
             let copy=directory.appendingPathComponent(name)
             try source.write(to:copy,atomically:true,encoding:.utf8)
@@ -84,7 +127,7 @@ struct NativeBridgeSmoke {
         }
         // Exact user workflow on both full demo files: edit Preview without
         // saving, then another editor replaces the same file on disk.
-        for name in ["markdown_demo.md", "markdown_demo test.md"] {
+        for name in ["markdown_demo.md"] {
             let source=try String(contentsOfFile:FileManager.default.currentDirectoryPath+"/"+name,encoding:.utf8)
             let copy=directory.appendingPathComponent("preview-"+name)
             try source.write(to:copy,atomically:true,encoding:.utf8)

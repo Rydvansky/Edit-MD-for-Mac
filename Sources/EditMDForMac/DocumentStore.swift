@@ -10,7 +10,23 @@ final class DocumentStore: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var isSaving = false
     @Published var error: AppError?
+    @Published var readOnly = false
+
+    func menuAction(_ action: String) {
+        (editor as? WebEditorBridge)?.menuAction(action)
+    }
+    @Published private(set) var sleeping = false
+    @Published private(set) var deferred = false
+
+    // A Finder batch needs window titles immediately, but only the selected
+    // document needs WebKit. Wait for the disk read and final tab selection.
+    func deferFirstPage() { deferred = true }
+    var waking = false
+    var pendingDraft: String?
+    private var suspending = false
     private weak var editor: (any DocumentEditor)?
+    private var recoveryGeneration = UUID()
+    private var checkpoint: Task<Void, Never>?
     private var pendingSave: Task<Bool, Never>?
     private var openRequest: UUID?
     private var saveRequest: UUID?
@@ -44,7 +60,7 @@ final class DocumentStore: ObservableObject {
     var currentFileName: String { displayNameOverride ?? fileURL?.lastPathComponent ?? "Untitled Markdown" }
     var windowTitle: String { "\(currentFileName) — Edit MD for Mac" }
     var canSave: Bool { !isLoading && (fileURL != nil || !text.isEmpty || isDirty) }
-    var isEmptyState: Bool { fileURL == nil && text.isEmpty && !isDirty && !isLoading }
+    var isEmptyState: Bool { displayNameOverride == nil && fileURL == nil && text.isEmpty && !isDirty && !isLoading }
     var fileSizeDescription: String {
         ByteCountFormatter.string(fromByteCount: Int64(text.utf8.count), countStyle: .file)
     }
@@ -56,7 +72,133 @@ final class DocumentStore: ObservableObject {
 
     @discardableResult
     func markEdited(documentID: UUID, revision: Int) -> Bool {
-        session.markEdited(documentID: documentID, revision: revision)
+        guard session.markEdited(documentID: documentID, revision: revision) else { return false }
+        // Coalesce bursts, but checkpoint even while the user keeps typing.
+        if checkpoint == nil {
+            checkpoint = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+                guard let self, self.documentID == documentID else { return }
+                self.checkpoint = nil
+                guard self.isDirty else { return }
+                do { try await self.checkpointNow() }
+                catch { NSLog("Recovery checkpoint failed: %@", error.localizedDescription) }
+            }
+        }
+        return true
+    }
+
+    func checkpointNow() async throws {
+        let generation = recoveryGeneration
+        let id = documentID
+        guard let bridge = editor as? WebEditorBridge else { throw EditorProtocolError.notReady }
+        let data = try await bridge.recoveryData()
+        guard !Task.isCancelled, id == documentID, recoveryGeneration == generation else { throw EditorProtocolError.staleDocument }
+        try await Recovery.write(data, id: id)
+    }
+
+    private func clearRecovery() {
+        recoveryGeneration = UUID()
+        checkpoint?.cancel()
+        checkpoint = nil
+        Recovery.remove(documentID)
+    }
+
+    // The native snapshot stays authoritative while WebKit is absent.
+    // Re-check the tab and the revision after every potentially slow write.
+    func sleepIfHidden(_ hidden: () -> Bool) async {
+        guard !sleeping, !suspending, !waking, hidden(), !isSaving, !isLoading,
+              fileURL != nil, externalChange == nil, pendingSave == nil,
+              let bridge = editor as? WebEditorBridge else { return }
+        suspending = true
+        defer { suspending = false }
+        let id = documentID
+        do {
+            let snapshot = try await captureEditorSnapshot(lock: true)
+            defer { if !sleeping && id == documentID { resumeEditing() } }
+            guard hidden(), documentID == id else { return }
+            let data = try await bridge.tabData()
+            if isDirty { try await checkpointNow() }
+            try await TabCache.save(data,id:id)
+            guard hidden(), !isLoading, !isSaving, pendingSave == nil, id == documentID,
+                  session.revision == snapshot.revision, externalChange == nil else {
+                TabCache.clear(id)
+                return
+            }
+            // A dirty tab just wrote its checkpoint synchronously above.
+            // Retire the older debounce before disconnecting WebKit.
+            checkpoint?.cancel()
+            checkpoint = nil
+            sleeping = true
+            bridge.releasePage()
+        } catch { TabCache.clear(id) }
+    }
+
+    #if ARCHITECTURE_SMOKE
+    var testBridge: WebEditorBridge? { editor as? WebEditorBridge }
+    #endif
+
+    func wake() {
+        if deferred, fileURL != nil || error != nil { deferred = false }
+        guard sleeping else { return }
+        waking = true
+        sleeping = false
+    }
+
+    func startUntitled() { displayNameOverride = "Untitled.md" }
+
+    func loadDraft(_ record: [String:Any], json: String) {
+        let preview = record["mode"] as? String == "preview"
+        let initial = preview ? (record["frontmatter"] as? String ?? "") + (record["source"] as? String ?? "")
+                              : record["text"] as? String ?? ""
+        displayNameOverride = "Recovered draft"
+        // No file URL: Save always prompts for a destination and the
+        // checkpoint remains available until the user cleans it up.
+        session = DocumentSession()
+        _ = accept(EditorSnapshot(documentID:documentID,revision:1,markdown:initial))
+        if preview { pendingDraft = json; _ = session.markEdited(documentID:documentID,revision:2) }
+    }
+
+    var remembersWidths: Bool {
+        guard let range = text.range(of:"<!-- edit-md:v1 ",options:.backwards) else { return false }
+        let tail = text[range.upperBound...].trimmingCharacters(in:.whitespacesAndNewlines)
+        guard tail.hasSuffix("-->"), let data = String(tail.dropLast(3)).data(using:.utf8),
+              let record = try? JSONSerialization.jsonObject(with:data) as? [String:Any] else { return false }
+        return record["remember"] as? Bool == true
+    }
+
+    func toggleWidths() {
+        Task {
+            do {
+                guard let bridge = editor as? WebEditorBridge else { throw EditorProtocolError.notReady }
+                try await bridge.rememberWidths(!remembersWidths)
+            } catch { showError("Could not change table settings.",recovery:Self.editorErrorDetail(error)) }
+        }
+    }
+
+    func exportCleanMarkdown() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.markdown]
+        panel.nameFieldStringValue = ((currentFileName as NSString).deletingPathExtension) + " clean.md"
+        let bold = NSButton(checkboxWithTitle:"Convert styled text to bold",target:nil,action:nil)
+        bold.state = .on
+        bold.sizeToFit()
+        panel.accessoryView = bold
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard WindowManager.shared.windowForFile(url) == nil,
+              fileURL.map({ !Self.sameFile($0,url) }) ?? true else {
+            showError("Choose a separate file for the export."); return
+        }
+        let id = documentID
+        Task {
+            do {
+                guard let bridge = editor as? WebEditorBridge else { throw EditorProtocolError.notReady }
+                let expected = try? DiskAccess.read(url)
+                let clean = try await bridge.exportMarkdown(bold:bold.state == .on)
+                guard documentID == id else { return }
+                let result = try await Task.detached { try DiskAccess.write(clean,to:url,expecting:expected) }.value
+                guard case .written = result else { showError("The export destination changed. Choose another file."); return }
+            } catch { showError("Could not export Markdown.",recovery:Self.editorErrorDetail(error)) }
+        }
     }
 
     func adjustFont(by delta: CGFloat) { editor?.adjustTextSize(by: Int(delta)) }
@@ -96,6 +238,8 @@ final class DocumentStore: ObservableObject {
             guard openRequest == request else { return }
             fileURL = asDemo ? nil : url
             displayNameOverride = asDemo ? url.lastPathComponent : nil
+            checkpoint?.cancel()
+            checkpoint = nil
             session = DocumentSession(text: loaded.text)
             diskBaseline = asDemo ? nil : loaded
             externalChange = nil
@@ -125,7 +269,15 @@ final class DocumentStore: ObservableObject {
     func synchronizeEditor(lock: Bool = false) async -> Bool {
         do { _ = try await captureEditorSnapshot(lock: lock); return true }
         catch {
-            showError("Could not read the latest editor changes.", recovery: Self.editorErrorDetail(error))
+            let detail = Self.editorErrorDetail(error)
+            let message: String
+            do {
+                try await checkpointNow()
+                message = "Recovery copy saved at " + Recovery.file(documentID).path
+            } catch {
+                message = "A fresh recovery copy could not be saved. " + error.localizedDescription
+            }
+            showError("Could not read the latest editor changes.", recovery: detail + "\n\n" + message)
             return false
         }
     }
@@ -229,6 +381,7 @@ final class DocumentStore: ObservableObject {
             fileURL = target
             displayNameOverride = nil
             session.didSave(snapshot)
+            if !isDirty { clearRecovery() }
             startObservation()
             editor?.setBaseline(snapshot.markdown, revision: snapshot.revision)
             editor?.updateContext()
@@ -271,20 +424,20 @@ final class DocumentStore: ObservableObject {
     /// readable external version must remain available even when local edits
     /// cannot currently be serialized for Save.
     func checkDisk() async {
-        guard let url = fileURL, !isSaving, !isLoading else { return }
+        guard let url = fileURL, !deferred, !sleeping, !suspending, !waking, !isSaving, !isLoading else { return }
         let id = documentID
         let baselineAtStart = diskBaseline
         let version: DiskVersion
         do {
             version = try await Task.detached(priority: .utility) { try DiskAccess.read(url) }.value
         } catch {
-            guard documentID == id, fileURL == url, !isSaving, diskBaseline == baselineAtStart else { return }
+            guard !sleeping, !suspending, documentID == id, fileURL == url, !isSaving, diskBaseline == baselineAtStart else { return }
             presentExternal(nil, issue: FileManager.default.fileExists(atPath: url.path)
                 ? "The file could not be read. Your local text is preserved."
                 : "The file was removed from disk. Your local text is preserved.")
             return
         }
-        guard documentID == id, fileURL == url, !isSaving, diskBaseline == baselineAtStart else { return }
+        guard !sleeping, !suspending, documentID == id, fileURL == url, !isSaving, diskBaseline == baselineAtStart else { return }
         guard version != diskBaseline else {
             if externalChange != nil { externalChange = nil; editor?.clearComparison() }
             return
@@ -297,12 +450,12 @@ final class DocumentStore: ObservableObject {
         do {
             current = try await captureEditorSnapshot()
         } catch {
-            guard documentID == id, fileURL == url, !isSaving, diskBaseline == baselineAtStart else { return }
+            guard !sleeping, !suspending, documentID == id, fileURL == url, !isSaving, diskBaseline == baselineAtStart else { return }
             NSLog("[FileCheck] Local editor snapshot failed: %@", Self.editorErrorDetail(error))
             presentExternal(version, issue: "The local editor could not be checked. The disk version is shown below.")
             return
         }
-        guard documentID == id, !isSaving, diskBaseline == baselineAtStart else { return }
+        guard !sleeping, !suspending, documentID == id, !isSaving, diskBaseline == baselineAtStart else { return }
         if !isDirty {
             do {
                 let applied = try await editor?.replaceContent(version.text, expectedRevision: current.revision)
@@ -310,6 +463,7 @@ final class DocumentStore: ObservableObject {
                 guard documentID == id else { return }
                 _ = accept(applied)
                 session.didSave(applied)
+                if !isDirty { clearRecovery() }
                 diskBaseline = version
                 externalChange = nil
                 editor?.setBaseline(version.text, revision: applied.revision)
@@ -367,6 +521,7 @@ final class DocumentStore: ObservableObject {
             guard documentID == id else { return }
             _ = accept(applied)
             session.didSave(applied)
+            if !isDirty { clearRecovery() }
             diskBaseline = shown
             externalChange = nil
             dismissedExternalToken = nil
@@ -379,6 +534,13 @@ final class DocumentStore: ObservableObject {
         }
     }
 
+    func detachSession() {
+        checkpoint?.cancel()
+        checkpoint = nil
+        recoveryGeneration = UUID()
+        TabCache.clear(documentID)
+    }
+
     func resumeEditing() { editor?.resumeEditing() }
 
     func confirmDiscardIfNeeded() async -> Bool {
@@ -386,8 +548,33 @@ final class DocumentStore: ObservableObject {
         defer { if !approved { resumeEditing() } }
         if let pendingSave { _ = await pendingSave.value }
         while true {
-            guard await synchronizeEditor(lock: true) else { return false }
-            guard isDirty else { approved = true; return true }
+            do { _ = try await captureEditorSnapshot(lock: true) }
+            catch {
+                // A failed conversion must never make the window impossible
+                // to close. Only an explicit choice may abandon the live model.
+                let id = documentID
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "Couldn’t prepare " + currentFileName + " for saving"
+                var detail = Self.editorErrorDetail(error)
+                do {
+                    try await checkpointNow()
+                    detail += "\n\nA copy is available in Storage & Recovery. Closing keeps this copy."
+                } catch {
+                    detail += "\n\nCould not create a fresh recovery copy. Closing will discard unsaved changes."
+                }
+                guard documentID == id else { return false }
+                alert.informativeText = detail
+                alert.addButton(withTitle: "Continue Editing").keyEquivalent = "\u{1b}"
+                alert.addButton(withTitle: "Close Without Saving").hasDestructiveAction = true
+                alert.addButton(withTitle: "Storage & Recovery…")
+                let choice = alert.runModal()
+                if choice == .alertThirdButtonReturn { Recovery.showStorage() }
+                approved = choice == .alertSecondButtonReturn
+                if approved { checkpoint?.cancel(); checkpoint = nil }
+                return approved
+            }
+            guard isDirty else { clearRecovery(); approved = true; return true }
             let alert = NSAlert()
             alert.messageText = "Save changes to \(currentFileName)?"
             alert.informativeText = "Your edits have not been saved."
@@ -399,7 +586,7 @@ final class DocumentStore: ObservableObject {
             case .alertFirstButtonReturn:
                 guard await saveDocument() else { return false }
                 // An edit made during the write still needs a decision.
-            case .alertSecondButtonReturn: approved = true; return true
+            case .alertSecondButtonReturn: clearRecovery(); approved = true; return true
             default: return false
             }
         }
@@ -409,7 +596,7 @@ final class DocumentStore: ObservableObject {
         guard let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else { return false }
         provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { [weak self] data, _ in
             guard let data, let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
-            Task { @MainActor in await self?.openFirstMarkdown(from: [url]) }
+            Task { @MainActor in WindowManager.shared.open(urls: [url], useActiveEmptyWindow: true, preferredStore: self) }
         }
         return true
     }
